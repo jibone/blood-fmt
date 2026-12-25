@@ -44,10 +44,10 @@ test "walk_paths walks sorted entries depth-first and skips excluded directories
         let outcome = walk_paths(["/r"])
         assert outcome.diagnostics.len() == 0
         walk_assert_paths(walk_paths_of(outcome), [
-            "/r/a/x.blood",
-            "/r/a/y.blood",
-            "/r/b.blood",
-            "/r/z.blood",
+                "/r/a/x.blood",
+                "/r/a/y.blood",
+                "/r/b.blood",
+                "/r/z.blood",
         ])
     }
 }
@@ -63,10 +63,10 @@ test "walk_paths processes explicit files first, accepts any extension, and dedu
         let outcome = walk_paths(["/r", "/r/b.blood", "/r/notes.txt", "/r/a.blood"])
         assert outcome.diagnostics.len() == 0
         walk_assert_paths(walk_paths_of(outcome), [
-            "/r/b.blood",
-            "/r/notes.txt",
-            "/r/a.blood",
-            "/r/sub/c.blood",
+                "/r/b.blood",
+                "/r/notes.txt",
+                "/r/a.blood",
+                "/r/sub/c.blood",
         ])
     }
 }
@@ -105,8 +105,8 @@ test "walk_paths does not follow nested symlinked directories but scans an expli
         let walked = walk_paths(["/r"])
         assert walked.diagnostics.len() == 0
         walk_assert_paths(walk_paths_of(walked), [
-            "/r/adir/x.blood",
-            "/r/atarget/y.blood",
+                "/r/adir/x.blood",
+                "/r/atarget/y.blood",
         ])
 
         let explicit = walk_paths(["/r/blink"])
@@ -131,8 +131,8 @@ test "walk_paths includes .blood symlinks to files and reports broken or non-fil
         assert outcome.diagnostics[1].path == "/r/dirlink.blood"
         assert outcome.diagnostics[1].message == "not a regular file"
         walk_assert_paths(walk_paths_of(outcome), [
-            "/r/dir/inside.blood",
-            "/r/link.blood",
+                "/r/dir/inside.blood",
+                "/r/link.blood",
         ])
     }
 }

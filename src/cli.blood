@@ -17,10 +17,10 @@ pub enum Invocation {
 /// combinations return `.Usage` with a one-line message.
 pub fn parse_args(args: [str]) -> Invocation {
     if has_flag(args, "--help") || has_flag(args, "-h") {
-        return .Help
+        return.Help
     }
     if has_flag(args, "--version") || has_flag(args, "-V") {
-        return .Version
+        return.Version
     }
 
     let stdin = false
@@ -35,22 +35,22 @@ pub fn parse_args(args: [str]) -> Invocation {
         } else if !options_done && arg == "--check" {
             check = true
         } else if !options_done && is_option_like(arg) {
-            return .Usage { message: "unknown option '$arg'" }
+            return.Usage { message: "unknown option '$arg'" }
         } else {
             paths.push(arg.clone())
         }
     }
 
     if stdin && check {
-        return .Usage { message: "--check cannot be combined with --stdin" }
+        return.Usage { message: "--check cannot be combined with --stdin" }
     }
     if stdin && !paths.is_empty() {
-        return .Usage { message: "--stdin does not accept path arguments" }
+        return.Usage { message: "--stdin does not accept path arguments" }
     }
     if stdin {
-        return .Stdin
+        return.Stdin
     }
-    .Format { check: check, paths: paths }
+        .Format { check: check, paths: paths }
 }
 
 priv fn has_flag(args: [str], flag: str) -> bool {

@@ -9,7 +9,7 @@ fn str_lex_error_at(src: str) -> u64 {
         let _ = lex(src)?
         999999u64
     } catch {
-        LexError { at, .. } => at,
+        LexError { at,.. } => at,
     }
 }
 
@@ -18,7 +18,7 @@ fn str_lex_fails(src: str) -> bool {
         let _ = lex(src)?
         false
     } catch {
-        LexError { .. } => true,
+        LexError {.. } => true,
     }
 }
 
@@ -27,16 +27,16 @@ fn str_lex_error_message(src: str) -> str {
         let _ = lex(src)?
         ""
     } catch {
-        LexError { message, .. } => message.clone(),
+        LexError { message,.. } => message.clone(),
     }
 }
 
 fn assert_one_string(src: str) -> () fails { LexError } {
     let ts = str_lex_ok(src)?
     assert ts.len() == 2
-    assert ts[0].kind is .String
+    assert ts[0].kind is.String
     assert token_text(src, ts[0]) == src
-    assert ts[1].kind is .Eof
+    assert ts[1].kind is.Eof
 }
 
 test "ordinary escapes and Unicode scalars are accepted" {
@@ -86,7 +86,7 @@ test "char literals accept one scalar and refuse multi-scalar spellings" {
     for src in ok {
         let ts = str_lex_ok(src)?
         assert ts.len() == 2
-        assert ts[0].kind is .Char
+        assert ts[0].kind is.Char
         assert token_text(src, ts[0]) == src
     }
     assert str_lex_error_at("''") == 0
@@ -180,8 +180,8 @@ test "block strings accept simple and indented content" {
     let tagged = "t\"\"\"\n    body\n    \"\"\""
     let ts = str_lex_ok(tagged)?
     assert ts.len() == 3
-    assert ts[0].kind is .Word
-    assert ts[1].kind is .String
+    assert ts[0].kind is.Word
+    assert ts[1].kind is.String
 }
 
 test "block strings cover CRLF, CR, tabs, nested literals, and multiline holes" {
@@ -294,7 +294,7 @@ test "raw NUL bytes match reference literal contexts" {
     let ch = "'${nul}'"
     let ts = str_lex_ok(ch)?
     assert ts.len() == 2
-    assert ts[0].kind is .Char
+    assert ts[0].kind is.Char
     assert token_text(ch, ts[0]) == ch
     assert str_lex_error_at("c\"a${nul}b\"") == 3
 }

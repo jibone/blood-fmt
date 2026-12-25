@@ -16,12 +16,12 @@ priv fn lex(src: str) -> Vec<Token> fails { LexError } {
     let start: u64 = 0
 
     if has_utf8_bom(bytes, 0) {
-        out.push(Token { kind: .Bom, lo: 0, hi: 3 })
+        out.push(Token { kind:.Bom, lo: 0, hi: 3 })
         start = 3
     }
     if n - start >= 2 && bytes[start] == '#' && bytes[start + 1] == '!' {
         let hi = find_line_end(bytes, start + 2)
-        out.push(Token { kind: .Shebang, lo: start, hi: hi })
+        out.push(Token { kind:.Shebang, lo: start, hi: hi })
         start = hi
     }
 
@@ -32,7 +32,7 @@ priv fn lex(src: str) -> Vec<Token> fails { LexError } {
         if pos < n {
             if pos + 1 < n && bytes[pos] == '/' && bytes[pos + 1] == '/' {
                 let hi = find_line_end(bytes, pos + 2)
-                out.push(Token { kind: .Comment, lo: pos, hi: hi })
+                out.push(Token { kind:.Comment, lo: pos, hi: hi })
                 if pos + 2 < n && bytes[pos + 2] == '/' {
                     after_minus = false
                 }
@@ -40,13 +40,13 @@ priv fn lex(src: str) -> Vec<Token> fails { LexError } {
             } else {
                 let (kind, hi) = lex_one(src, bytes, pos, after_minus)?
                 out.push(Token { kind: kind, lo: pos, hi: hi })
-                after_minus = kind is .Punct && hi == pos + 1 && bytes[pos] == '-'
+                after_minus = kind is.Punct && hi == pos + 1 && bytes[pos] == '-'
                 pos = hi
             }
         }
     }
 
-    out.push(Token { kind: .Eof, lo: n, hi: n })
+    out.push(Token { kind:.Eof, lo: n, hi: n })
     out
 }
 
@@ -137,24 +137,24 @@ priv fn lex_mark(bytes: [u8], lo: u64, b: u8) -> (TokenKind, u64) fails { LexErr
             fail lex_error(lo, "expected canonical dot path separator")
         } else { (.Punct, lo + 1) },
         '=' => if next == '=' { (.Punct, lo + 2) }
-            else if next == '>' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else if next == '>' { (.Punct, lo + 2) }
+        else { (.Punct, lo + 1) },
         '-' => if next == '>' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else { (.Punct, lo + 1) },
         '<' => if next == '=' { (.Punct, lo + 2) }
-            else if next == '<' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else if next == '<' { (.Punct, lo + 2) }
+        else { (.Punct, lo + 1) },
         '>' => if next == '=' { (.Punct, lo + 2) }
-            else if next == '>' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else if next == '>' { (.Punct, lo + 2) }
+        else { (.Punct, lo + 1) },
         '&' => if next == '&' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else { (.Punct, lo + 1) },
         '|' => if next == '|' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else { (.Punct, lo + 1) },
         '!' => if next == '=' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else { (.Punct, lo + 1) },
         '?' => if next == '?' { (.Punct, lo + 2) }
-            else { (.Punct, lo + 1) },
+        else { (.Punct, lo + 1) },
         '/' => if next == '*' {
             fail lex_error(lo, "Blood has no `/*` block comments; write each line as a `//` comment")
         } else { (.Punct, lo + 1) },
@@ -216,38 +216,38 @@ priv fn suffix_limit(bytes: [u8], lo: u64, hi: u64, negative: bool) -> Option<u6
     let n = hi - lo
     if n == 2 {
         if std.bytes.eq(bytes[lo..hi], b"u8") {
-            if negative { return .None }
-            return .Some(255u64)
+            if negative { return.None }
+            return.Some(255u64)
         }
         if std.bytes.eq(bytes[lo..hi], b"i8") {
-            if negative { return .Some(128u64) } else { return .Some(127u64) }
+            if negative { return.Some(128u64) } else { return.Some(127u64) }
         }
-        return .None
+        return.None
     }
     if n == 3 {
         if std.bytes.eq(bytes[lo..hi], b"u16") {
-            if negative { return .None }
-            return .Some(65535u64)
+            if negative { return.None }
+            return.Some(65535u64)
         }
         if std.bytes.eq(bytes[lo..hi], b"u32") {
-            if negative { return .None }
-            return .Some(4294967295u64)
+            if negative { return.None }
+            return.Some(4294967295u64)
         }
         if std.bytes.eq(bytes[lo..hi], b"u64") {
-            if negative { return .None }
-            return .Some(std.u64.MAX)
+            if negative { return.None }
+            return.Some(std.u64.MAX)
         }
         if std.bytes.eq(bytes[lo..hi], b"i16") {
-            if negative { return .Some(32768u64) } else { return .Some(32767u64) }
+            if negative { return.Some(32768u64) } else { return.Some(32767u64) }
         }
         if std.bytes.eq(bytes[lo..hi], b"i32") {
-            if negative { return .Some(2147483648u64) } else { return .Some(2147483647u64) }
+            if negative { return.Some(2147483648u64) } else { return.Some(2147483647u64) }
         }
         if std.bytes.eq(bytes[lo..hi], b"i64") {
-            if negative { return .Some(9223372036854775808u64) } else { return .Some(9223372036854775807u64) }
+            if negative { return.Some(9223372036854775808u64) } else { return.Some(9223372036854775807u64) }
         }
     }
-    .None
+        .None
 }
 
 priv fn lex_suffix_limit(src: str, bytes: [u8], lo: u64, split: u64, hi: u64, after_minus: bool) -> u64 fails { LexError } {

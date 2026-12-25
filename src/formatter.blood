@@ -17,17 +17,17 @@ pub fn format_source(src: str) -> Result<str, FormatError> {
     let tokens = try {
         lex(src)?
     } catch {
-        LexError { at, message } => return .Err(.Source { at: at, message: message }),
+        LexError { at, message } => return.Err(.Source { at: at, message: message }),
     }
     let out = render(src, tokens)?
     verify_relex(src, tokens, out)?
-    .Ok(out)
+        .Ok(out)
 }
 
 /// Render tokens and their inter-token trivia into formatted source.
 priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
     let out = ""
-    if tokens.len() > 0 && tokens[0].kind is .Bom {
+    if tokens.len() > 0 && tokens[0].kind is.Bom {
         out.push(src[tokens[0].lo..tokens[0].hi])
     }
 
@@ -38,7 +38,7 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
         }
     }
     if content.len() == 0 {
-        return .Ok(out)
+        return.Ok(out)
     }
 
     let newline = line_ending(src, tokens)
@@ -68,7 +68,7 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
                 b = b + 1
             }
         }
-        if !(content[idx].kind is .Shebang) {
+        if !(content[idx].kind is.Shebang) {
             push_spaces(mut out, line_indent(src, stack, info, prev_code_continues))
         }
 
@@ -79,14 +79,14 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
                 let prev_tok = content[k - 1]
                 let gap_had_space = tok.lo > prev_tok.hi
                 let prev_prev: Option<Token> = if k >= idx + 2u64 {
-                    .Some(content[k - 2])
+                        .Some(content[k - 2])
                 } else {
-                    .None
+                        .None
                 }
                 let next_next: Option<Token> = if k + 1u64 < j {
-                    .Some(content[k + 1])
+                        .Some(content[k + 1])
                 } else {
-                    .None
+                        .None
                 }
                 if space_between(src, prev_tok, tok, prev_prev, next_next, gap_had_space) {
                     out.push(" ")
@@ -107,12 +107,12 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
 
     finish_delimiters(stack)?
     out.push(newline)
-    .Ok(out)
+        .Ok(out)
 }
 
 /// Classify a line's code tokens before indentation is emitted.
 priv fn analyze_line(src: str, toks: [Token], lo: u64, hi: u64) -> LineInfo {
-    let dummy = Token { kind: .Eof, lo: 0, hi: 0 }
+    let dummy = Token { kind:.Eof, lo: 0, hi: 0 }
     let has_code = false
     let first_code = dummy
     let last_code = dummy
@@ -123,7 +123,7 @@ priv fn analyze_line(src: str, toks: [Token], lo: u64, hi: u64) -> LineInfo {
     let i = lo
     while i < hi {
         let tok = toks[i]
-        if tok.kind is .Comment || tok.kind is .Shebang || tok.kind is .Bom || tok.kind is .Eof {
+        if tok.kind is.Comment || tok.kind is.Shebang || tok.kind is.Bom || tok.kind is.Eof {
             // Comments and shebangs do not carry code or delimiter state.
         } else {
             if !has_code {
@@ -138,7 +138,7 @@ priv fn analyze_line(src: str, toks: [Token], lo: u64, hi: u64) -> LineInfo {
                     counting_closers = false
                 }
             }
-            if tok.kind is .Punct {
+            if tok.kind is.Punct {
                 let text = token_text(src, tok)
                 if text == "(" || text == "[" || text == "{" {
                     rel_depth = rel_depth + 1
@@ -184,27 +184,27 @@ priv fn verify_relex(src: str, before: [Token], out: str) -> Result<(), FormatEr
     let after = try {
         lex(out)?
     } catch {
-        LexError { at, message } => return .Err(.Internal {
-            detail: "formatted output failed to re-lex at byte ${at}: $message",
+        LexError { at, message } => return.Err(.Internal {
+                detail: "formatted output failed to re-lex at byte ${at}: $message",
         }),
     }
 
     let before_toks: Vec<Token> = Vec.new()
     for tok in before {
-        if !(tok.kind is .Eof) {
+        if !(tok.kind is.Eof) {
             before_toks.push(tok)
         }
     }
     let after_toks: Vec<Token> = Vec.new()
     for tok in after {
-        if !(tok.kind is .Eof) {
+        if !(tok.kind is.Eof) {
             after_toks.push(tok)
         }
     }
 
     if before_toks.len() != after_toks.len() {
-        return .Err(.Internal {
-            detail: "token count changed from ${before_toks.len()} to ${after_toks.len()}",
+        return.Err(.Internal {
+                detail: "token count changed from ${before_toks.len()} to ${after_toks.len()}",
         })
     }
     let i = 0u64
@@ -212,18 +212,18 @@ priv fn verify_relex(src: str, before: [Token], out: str) -> Result<(), FormatEr
         let a = before_toks[i]
         let b = after_toks[i]
         if a.kind != b.kind {
-            return .Err(.Internal {
-                detail: "token ${i} changed kind after formatting",
+            return.Err(.Internal {
+                    detail: "token ${i} changed kind after formatting",
             })
         }
         let a_end = content_end(src, a)
         let b_end = content_end(out, b)
         if src[a.lo..a_end] != out[b.lo..b_end] {
-            return .Err(.Internal {
-                detail: "token ${i} changed text after formatting",
+            return.Err(.Internal {
+                    detail: "token ${i} changed text after formatting",
             })
         }
         i = i + 1
     }
-    .Ok(())
+        .Ok(())
 }

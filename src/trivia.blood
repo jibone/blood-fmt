@@ -110,7 +110,7 @@ priv fn line_ending(src: str, tokens: [Token]) -> str {
 /// End offset of a token's emitted text: comments and shebangs drop trailing
 /// spaces/tabs; every other token is preserved byte-for-byte.
 priv fn content_end(src: str, tok: Token) -> u64 {
-    if tok.kind is .Comment || tok.kind is .Shebang {
+    if tok.kind is.Comment || tok.kind is.Shebang {
         let bytes: [u8] = src
         let end = tok.hi
         while end > tok.lo && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t') {

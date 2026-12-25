@@ -47,7 +47,7 @@ pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
         let st = try {
             std.sys.Fs.stat(path)?
         } catch {
-            std.sys.IoError { kind, .. } => {
+            std.sys.IoError { kind,.. } => {
                 diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
                 continue
             },
@@ -61,7 +61,7 @@ pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
                 let target = try {
                     std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
                 } catch {
-                    std.sys.IoError { kind, .. } => {
+                    std.sys.IoError { kind,.. } => {
                         diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
                         continue
                     },
@@ -72,14 +72,14 @@ pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
                     },
                     std.sys.FileKind.Dir => dirs.push(path),
                     _ => diagnostics.push(WalkDiagnostic {
-                        path: path.clone(),
-                        message: "not a regular file or directory",
+                            path: path.clone(),
+                            message: "not a regular file or directory",
                     }),
                 }
             },
             std.sys.FileKind.Other => diagnostics.push(WalkDiagnostic {
-                path: path.clone(),
-                message: "not a regular file or directory",
+                    path: path.clone(),
+                    message: "not a regular file or directory",
             }),
         }
     }
@@ -106,7 +106,7 @@ priv fn record_candidate(
             let resolved = try {
                 std.sys.Fs.resolve(path)?
             } catch {
-                std.sys.IoError { kind, .. } => {
+                std.sys.IoError { kind,.. } => {
                     diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
                     return
                 },
@@ -132,7 +132,7 @@ priv fn scan_dir(
     let entries = try {
         std.sys.Fs.list(dir)?
     } catch {
-        std.sys.IoError { kind, .. } => {
+        std.sys.IoError { kind,.. } => {
             diagnostics.push(WalkDiagnostic { path: dir.clone(), message: "$kind" })
             return
         },
@@ -152,7 +152,7 @@ priv fn scan_dir(
                     let st = try {
                         std.sys.Fs.stat(child)?
                     } catch {
-                        std.sys.IoError { kind, .. } => {
+                        std.sys.IoError { kind,.. } => {
                             diagnostics.push(WalkDiagnostic { path: child.clone(), message: "$kind" })
                             continue
                         },
@@ -168,7 +168,7 @@ priv fn scan_dir(
                     let target = try {
                         std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(child))?
                     } catch {
-                        std.sys.IoError { kind, .. } => {
+                        std.sys.IoError { kind,.. } => {
                             diagnostics.push(WalkDiagnostic { path: child.clone(), message: "$kind" })
                             continue
                         },
@@ -177,8 +177,8 @@ priv fn scan_dir(
                         record_candidate(child, target, mut files, mut diagnostics, mut seen)
                     } else {
                         diagnostics.push(WalkDiagnostic {
-                            path: child.clone(),
-                            message: "not a regular file",
+                                path: child.clone(),
+                                message: "not a regular file",
                         })
                     }
                 }

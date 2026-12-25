@@ -1,27 +1,27 @@
 namespace blood_fmt
 
 test "parse_args parses --help" {
-    assert parse_args(["--help"]) is .Help
+    assert parse_args(["--help"]) is.Help
 }
 
 test "parse_args parses -h" {
-    assert parse_args(["-h"]) is .Help
+    assert parse_args(["-h"]) is.Help
 }
 
 test "parse_args help wins over unknown options" {
-    assert parse_args(["--bogus", "--help"]) is .Help
+    assert parse_args(["--bogus", "--help"]) is.Help
 }
 
 test "parse_args parses --version" {
-    assert parse_args(["--version"]) is .Version
+    assert parse_args(["--version"]) is.Version
 }
 
 test "parse_args help wins over version" {
-    assert parse_args(["--version", "-h"]) is .Help
+    assert parse_args(["--version", "-h"]) is.Help
 }
 
 test "parse_args version wins over unknown options" {
-    assert parse_args(["-V", "--bogus"]) is .Version
+    assert parse_args(["-V", "--bogus"]) is.Version
 }
 
 test "parse_args stops option scanning at --" {
@@ -71,7 +71,7 @@ test "parse_args rejects --stdin with a path after --" {
 }
 
 test "parse_args parses --stdin" {
-    assert parse_args(["--stdin"]) is .Stdin
+    assert parse_args(["--stdin"]) is.Stdin
 }
 
 test "parse_args defaults to path mode with no paths" {

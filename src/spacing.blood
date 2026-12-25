@@ -8,7 +8,7 @@ namespace blood_fmt
 
 /// Whether `tok` is punctuation with exactly `spelling`.
 priv fn is_punct_spelling(src: str, tok: Token, spelling: str) -> bool {
-    if !(tok.kind is .Punct) {
+    if !(tok.kind is.Punct) {
         return false
     }
     token_text(src, tok) == spelling
@@ -16,7 +16,7 @@ priv fn is_punct_spelling(src: str, tok: Token, spelling: str) -> bool {
 
 /// Punctuation with no space before it (except `}`, handled by the brace rule).
 priv fn has_no_space_before(src: str, tok: Token) -> bool {
-    if !(tok.kind is .Punct) {
+    if !(tok.kind is.Punct) {
         return false
     }
     let text = token_text(src, tok)
@@ -26,7 +26,7 @@ priv fn has_no_space_before(src: str, tok: Token) -> bool {
 
 /// Punctuation with no space after it.
 priv fn has_no_space_after(src: str, tok: Token) -> bool {
-    if !(tok.kind is .Punct) {
+    if !(tok.kind is.Punct) {
         return false
     }
     let text = token_text(src, tok)
@@ -36,7 +36,7 @@ priv fn has_no_space_after(src: str, tok: Token) -> bool {
 
 /// Ambiguous tokens whose original horizontal whitespace presence is preserved (§6.4).
 priv fn is_ambiguous_spacing_token(src: str, tok: Token) -> bool {
-    if !(tok.kind is .Punct) {
+    if !(tok.kind is.Punct) {
         return false
     }
     let text = token_text(src, tok)
@@ -45,7 +45,7 @@ priv fn is_ambiguous_spacing_token(src: str, tok: Token) -> bool {
 
 /// Unary prefix operators that bind directly to their operand.
 priv fn is_unary_prefix_operator(src: str, tok: Token) -> bool {
-    if !(tok.kind is .Punct) {
+    if !(tok.kind is.Punct) {
         return false
     }
     let text = token_text(src, tok)
@@ -62,10 +62,10 @@ priv fn is_unary_minus(src: str, tok: Token, before: Option<Token>) -> bool {
     match before {
         .None => true,
         .Some(prev) => {
-            if prev.kind is .Word {
+            if prev.kind is.Word {
                 return is_keyword(token_text(src, prev))
             }
-            if prev.kind is .Punct {
+            if prev.kind is.Punct {
                 let text = token_text(src, prev)
                 if is_binary_operator(text) {
                     return true
@@ -89,13 +89,13 @@ priv fn is_dot_token(text: str) -> bool {
 /// (§6.6). Word/number merges and punctuation that would form a longer token,
 /// comment, or rejected form are covered.
 priv fn would_merge(src: str, prev: Token, next: Token) -> bool {
-    if prev.kind is .Word && (next.kind is .Word || next.kind is .Number) {
+    if prev.kind is.Word && (next.kind is.Word || next.kind is.Number) {
         return true
     }
-    if prev.kind is .Number && (next.kind is .Word || next.kind is .Number) {
+    if prev.kind is.Number && (next.kind is.Word || next.kind is.Number) {
         return true
     }
-    if prev.kind is .Punct && next.kind is .Punct {
+    if prev.kind is.Punct && next.kind is.Punct {
         let a = token_text(src, prev)
         let b = token_text(src, next)
         if a == "/" && (b == "/" || b == "*") {
@@ -138,7 +138,7 @@ priv fn would_merge(src: str, prev: Token, next: Token) -> bool {
 /// Whether an optional context token has the `Number` kind.
 priv fn option_is_number(tok: Option<Token>) -> bool {
     match tok {
-        .Some(t) => t.kind is .Number,
+        .Some(t) => t.kind is.Number,
         .None => false,
     }
 }
@@ -152,10 +152,10 @@ priv fn is_number_dot_number_gap(
     prev_prev: Option<Token>,
     next_next: Option<Token>,
 ) -> bool {
-    if is_punct_spelling(src, next, ".") && prev.kind is .Number && option_is_number(next_next) {
+    if is_punct_spelling(src, next, ".") && prev.kind is.Number && option_is_number(next_next) {
         return true
     }
-    if is_punct_spelling(src, prev, ".") && next.kind is .Number && option_is_number(prev_prev) {
+    if is_punct_spelling(src, prev, ".") && next.kind is.Number && option_is_number(prev_prev) {
         return true
     }
     false
@@ -174,7 +174,7 @@ priv fn space_between(
     gap_had_space: bool,
 ) -> bool {
     // A trailing comment after code is separated by exactly one space.
-    if next.kind is .Comment {
+    if next.kind is.Comment {
         return true
     }
 
@@ -185,7 +185,7 @@ priv fn space_between(
 
     // Tagged strings: Word + String adjacency stays empty only when the
     // original gap was empty; original whitespace is preserved as one space.
-    if prev.kind is .Word && next.kind is .String {
+    if prev.kind is.Word && next.kind is.String {
         return gap_had_space
     }
 
@@ -235,7 +235,7 @@ priv fn space_between(
     // Calls/declarations vs indexing: keyword before `(` or `[` gets a space;
     // a non-keyword word, `)`, `]`, or postfix `?` binds directly.
     if is_punct_spelling(src, next, "(") || is_punct_spelling(src, next, "[") {
-        if prev.kind is .Word {
+        if prev.kind is.Word {
             return is_keyword(token_text(src, prev))
         }
         if is_punct_spelling(src, prev, ")") || is_punct_spelling(src, prev, "]")
@@ -253,10 +253,10 @@ priv fn space_between(
     // Binary/assignment operators get one space on both sides. Unary `-` was
     // handled above for the after side; on the before side it follows the
     // previous token's normal rule, so it is not treated as binary here.
-    if prev.kind is .Punct && is_binary_operator(token_text(src, prev)) {
+    if prev.kind is.Punct && is_binary_operator(token_text(src, prev)) {
         return true
     }
-    if next.kind is .Punct && !is_unary_minus(src, next, .Some(prev))
+    if next.kind is.Punct && !is_unary_minus(src, next,.Some(prev))
         && is_binary_operator(token_text(src, next)) {
         return true
     }

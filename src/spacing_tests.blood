@@ -4,7 +4,7 @@ fn spacing_tokens(src: str) -> Vec<Token> fails { LexError } {
     let all = lex(src)?
     let out: Vec<Token> = Vec.new()
     for tok in all {
-        if !(tok.kind is .Eof) {
+        if !(tok.kind is.Eof) {
             out.push(tok)
         }
     }
@@ -16,14 +16,14 @@ fn spacing_tokens(src: str) -> Vec<Token> fails { LexError } {
 fn gap_at(src: str, prev_i: u64, gap_had_space: bool) -> bool fails { LexError } {
     let toks = spacing_tokens(src)?
     let pp: Option<Token> = if prev_i > 0 {
-        .Some(toks[prev_i - 1])
+            .Some(toks[prev_i - 1])
     } else {
-        .None
+            .None
     }
     let nn: Option<Token> = if prev_i + 2 < toks.len() {
-        .Some(toks[prev_i + 2])
+            .Some(toks[prev_i + 2])
     } else {
-        .None
+            .None
     }
     space_between(src, toks[prev_i], toks[prev_i + 1], pp, nn, gap_had_space)
 }
@@ -43,12 +43,12 @@ test "spacing before paren and bracket follows the shared keyword table" {
         let paren_src = "${kw}("
         let paren_toks = spacing_tokens(paren_src)?
         assert paren_toks.len() == 2
-        assert space_between(paren_src, paren_toks[0], paren_toks[1], .None, .None, false)
+        assert space_between(paren_src, paren_toks[0], paren_toks[1],.None,.None, false)
 
         let bracket_src = "${kw}["
         let bracket_toks = spacing_tokens(bracket_src)?
         assert bracket_toks.len() == 2
-        assert space_between(bracket_src, bracket_toks[0], bracket_toks[1], .None, .None, false)
+        assert space_between(bracket_src, bracket_toks[0], bracket_toks[1],.None,.None, false)
     }
 
     assert_gap("foo(", 0, false, false)?
@@ -67,17 +67,17 @@ test "binary and assignment operators get one space on both sides" {
         let src = "a ${op} b"
         let toks = spacing_tokens(src)?
         assert toks.len() == 3
-        assert space_between(src, toks[0], toks[1], .None, .Some(toks[2]), true)
-        assert space_between(src, toks[1], toks[2], .Some(toks[0]), .None, true)
-        if toks[1].kind is .Punct
+        assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), true)
+        assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, true)
+        if toks[1].kind is.Punct
             && (token_text(src, toks[1]) == "<" || token_text(src, toks[1]) == ">"
-                || token_text(src, toks[1]) == ">>" || token_text(src, toks[1]) == "|") {
+            || token_text(src, toks[1]) == ">>" || token_text(src, toks[1]) == "|") {
             // Ambiguous tokens preserve whitespace absence too.
-            assert !space_between(src, toks[0], toks[1], .None, .Some(toks[2]), false)
-            assert !space_between(src, toks[1], toks[2], .Some(toks[0]), .None, false)
+            assert !space_between(src, toks[0], toks[1],.None,.Some(toks[2]), false)
+            assert !space_between(src, toks[1], toks[2],.Some(toks[0]),.None, false)
         } else {
-            assert space_between(src, toks[0], toks[1], .None, .Some(toks[2]), false)
-            assert space_between(src, toks[1], toks[2], .Some(toks[0]), .None, false)
+            assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), false)
+            assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, false)
         }
     }
 }
@@ -159,10 +159,10 @@ test "number dot number preserves gaps to avoid numeric merge" {
     let src = "1 . 5"
     let toks = spacing_tokens(src)?
     assert toks.len() == 3
-    assert space_between(src, toks[0], toks[1], .None, .Some(toks[2]), true)
-    assert !space_between(src, toks[0], toks[1], .None, .Some(toks[2]), false)
-    assert space_between(src, toks[1], toks[2], .Some(toks[0]), .None, true)
-    assert !space_between(src, toks[1], toks[2], .Some(toks[0]), .None, false)
+    assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), true)
+    assert !space_between(src, toks[0], toks[1],.None,.Some(toks[2]), false)
+    assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, true)
+    assert !space_between(src, toks[1], toks[2],.Some(toks[0]),.None, false)
 
     assert_gap("1 . 5", 0, true, true)?
     assert_gap("1 . 5", 0, false, false)?
@@ -193,9 +193,9 @@ test "punctuation table entries have expected left and right spacing" {
         let src = "a ${spelling} b"
         let toks = spacing_tokens(src)?
         assert toks.len() == 3
-        assert space_between(src, toks[0], toks[1], .None, .Some(toks[2]), true)
+        assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), true)
             == expected_before[i]
-        assert space_between(src, toks[1], toks[2], .Some(toks[0]), .None, true)
+        assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, true)
             == expected_after[i]
     }
 }

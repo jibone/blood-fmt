@@ -93,7 +93,7 @@ priv fn string_escape_bytes(bytes: [u8], i: u64) -> (u64, u32) fails { LexError 
                 if next > 1114111u32 {
                     fail lex_error(i, "Unicode scalar out of range")
                 }
-                continue(j + 1, next)
+                continue (j + 1, next)
             }
         }
     } else {
@@ -152,17 +152,17 @@ priv fn string_hole_end_depth(s: str, open: u64, hole_depth: u32) -> u64 fails {
         if b == 'r' && i + 2 < n && bytes[i + 1] == '#' && (i == open + 2 || !is_word_byte(bytes[i - 1])) {
             let c2 = bytes[i + 2]
             if (is_ascii_word(c2) && (c2 < '0' || c2 > '9')) || c2 >= 128 {
-                continue(ascii_word_end(bytes, i + 2)?, depth)
+                continue (ascii_word_end(bytes, i + 2)?, depth)
             }
         }
         if b == 'b' && i + 1 < n && bytes[i + 1] == '"' && (i == open + 2 || !is_word_byte(bytes[i - 1])) {
-            continue(bytes_scan_end(bytes, i)?, depth)
+            continue (bytes_scan_end(bytes, i)?, depth)
         } else if b == 'c' && i + 1 < n && bytes[i + 1] == '"' && (i == open + 2 || !is_word_byte(bytes[i - 1])) {
-            continue(cstr_scan_end(bytes, i)?, depth)
+            continue (cstr_scan_end(bytes, i)?, depth)
         } else if b == 'r' && (i == open + 2 || !is_word_byte(bytes[i - 1])) && raw_string_quote(bytes, i) != 0 {
-            continue(raw_string_scan_end(bytes, i)?, depth)
+            continue (raw_string_scan_end(bytes, i)?, depth)
         } else if b == '"' || b == '\'' {
-            continue(string_token_end_depth(s, i, b, hole_depth + 1)?, depth)
+            continue (string_token_end_depth(s, i, b, hole_depth + 1)?, depth)
         } else if b == '\\' {
             let msg: str = if i + 1 < n && (bytes[i + 1] == '"' || bytes[i + 1] == '\'') {
                 "do not escape quotes inside a braced interpolation hole; write inner literals unescaped"
@@ -171,13 +171,13 @@ priv fn string_hole_end_depth(s: str, open: u64, hole_depth: u32) -> u64 fails {
             }
             fail lex_error(i, msg)
         } else if b == '{' {
-            continue(i + 1, depth + 1)
+            continue (i + 1, depth + 1)
         } else if b == '}' {
-            if depth == 0 { break i } else { continue(i + 1, depth - 1) }
+            if depth == 0 { break i } else { continue (i + 1, depth - 1) }
         } else if b == '/' && i + 1 < n && (bytes[i + 1] == '/' || bytes[i + 1] == '*') {
             fail lex_error(i, "no comments in an interpolation hole; put the note on its own `//` line")
         } else {
-            continue(i + 1, depth)
+            continue (i + 1, depth)
         }
     }
 }
@@ -194,14 +194,14 @@ priv fn block_string_line_end(s: str, bytes: [u8], lo: u64, opener: u64, hole_de
             fail lex_error(i, "block string closer must start a line")
         } else if b == '\\' {
             let (hi, _) = string_escape(s, i)?
-            continue(hi)
+            continue (hi)
         } else if b == '$' && i + 1 < n {
             let b1 = bytes[i + 1]
-            if b1 == '$' { continue(i + 2) }
-            else if b1 == '{' { continue(string_hole_end_depth(s, i, hole_depth)? + 1) }
-            else if string_name_start(b1) { continue(string_name_end(bytes, i + 2)) }
-            else { continue(i + 1) }
-        } else { continue(i + 1) }
+            if b1 == '$' { continue (i + 2) }
+            else if b1 == '{' { continue (string_hole_end_depth(s, i, hole_depth)? + 1) }
+            else if string_name_start(b1) { continue (string_name_end(bytes, i + 2)) }
+            else { continue (i + 1) }
+        } else { continue (i + 1) }
     }
 }
 
@@ -265,7 +265,7 @@ priv fn block_string_scan_end_depth(s: str, bytes: [u8], lo: u64, hole_depth: u3
                 ref_len = indent
             }
             let eol = block_string_line_end(s, bytes, start, lo, hole_depth)?
-            continue(string_break_end(s, eol))
+            continue (string_break_end(s, eol))
         }
     }
 }
@@ -285,14 +285,14 @@ priv fn string_scan_end_depth(s: str, bytes: [u8], lo: u64, hole_depth: u32) -> 
             break hit + 1
         } else if b == '\\' {
             let (hi, _) = string_escape(s, hit)?
-            continue(hi)
+            continue (hi)
         } else if hit + 1 < n {
             let b1 = bytes[hit + 1]
-            if b1 == '$' { continue(hit + 2) }
-            else if b1 == '{' { continue(string_hole_end_depth(s, hit, hole_depth)? + 1) }
-            else if string_name_start(b1) { continue(string_name_end(bytes, hit + 2)) }
-            else { continue(hit + 1) }
-        } else { continue(hit + 1) }
+            if b1 == '$' { continue (hit + 2) }
+            else if b1 == '{' { continue (string_hole_end_depth(s, hit, hole_depth)? + 1) }
+            else if string_name_start(b1) { continue (string_name_end(bytes, hit + 2)) }
+            else { continue (hit + 1) }
+        } else { continue (hit + 1) }
     }
 }
 
@@ -340,7 +340,7 @@ priv fn raw_string_scan_end(bytes: [u8], lo: u64) -> u64 fails { LexError } {
         while k < hashes && hit + 1 + k < n && bytes[hit + 1 + k] == '#' {
             k = k + 1
         }
-        if k == hashes { break hit + 1 + hashes } else { continue(hit + 1 + k) }
+        if k == hashes { break hit + 1 + hashes } else { continue (hit + 1 + k) }
     }
 }
 
@@ -360,17 +360,17 @@ priv fn bytes_scan_end(bytes: [u8], lo: u64) -> u64 fails { LexError } {
         let b = bytes[i]
         if b == '"' { break i + 1 }
         else if b >= 128 { fail lex_error(i, "byte strings hold ASCII only; write a byte above 0x7F as a hex escape") }
-        else if b != '\\' { continue(i + 1) }
+        else if b != '\\' { continue (i + 1) }
         else if i + 1 < n && bytes[i + 1] == 'x' {
             if n - i < 4 { fail lex_error(i, "expected two hex digits") }
             let _ = string_hex(bytes[i + 2], i)?
             let _ = string_hex(bytes[i + 3], i)?
-            continue(i + 4)
+            continue (i + 4)
         } else if i + 1 < n && bytes[i + 1] == 'u' {
             fail lex_error(i, "byte strings have no Unicode escape; write each byte as a hex escape")
         } else {
             let (hi, _) = string_escape_bytes(bytes, i)?
-            continue(hi)
+            continue (hi)
         }
     }
 }
@@ -396,14 +396,14 @@ priv fn cstr_scan_end(bytes: [u8], lo: u64) -> u64 fails { LexError } {
             if value == 0u32 {
                 fail lex_error(i, "C string literal cannot contain an interior NUL byte")
             }
-            continue(hi)
+            continue (hi)
         } else if b == '$' && i + 1 < n {
             let b1 = bytes[i + 1]
-            if b1 == '$' { continue(i + 2) }
+            if b1 == '$' { continue (i + 2) }
             else if b1 == '{' || string_name_start(b1) {
                 fail lex_error(i, "C string literals cannot contain interpolation holes")
-            } else { continue(i + 1) }
-        } else { continue(i + 1) }
+            } else { continue (i + 1) }
+        } else { continue (i + 1) }
     }
 }
 

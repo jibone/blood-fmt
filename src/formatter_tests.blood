@@ -14,8 +14,8 @@ fn format_error_at(src: str) -> u64 {
         let _ = format_source(src)?
         999999u64
     } catch {
-        FormatError.Source { at, .. } => at,
-        FormatError.Internal { .. } => 888888u64,
+        FormatError.Source { at,.. } => at,
+        FormatError.Internal {.. } => 888888u64,
     }
 }
 
@@ -24,7 +24,7 @@ fn format_error_message(src: str) -> str {
         let _ = format_source(src)?
         ""
     } catch {
-        FormatError.Source { message, .. } => message.clone(),
+        FormatError.Source { message,.. } => message.clone(),
         FormatError.Internal { detail } => detail.clone(),
     }
 }
@@ -265,7 +265,7 @@ fn spacing_verify_detail(src: str, out: str) -> str fails { LexError } {
         ""
     } catch {
         FormatError.Internal { detail } => detail.clone(),
-        FormatError.Source { .. } => "unexpected source error",
+        FormatError.Source {.. } => "unexpected source error",
     }
 }
 

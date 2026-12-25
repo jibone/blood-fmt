@@ -25,7 +25,7 @@ pub fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let text = try {
             std.bytes.to_str(raw_args[i].view_of())?
         } catch {
-            std.Malformed { .. } => {
+            std.Malformed {.. } => {
                 let raw = std.path.OsPath.from_bytes(raw_args[i].view_of())
                 let shown = std.path.OsPath.display_safe(raw)
                 std.sys.Stdio.eprintln(format_diagnostic(shown, "invalid UTF-8"))
@@ -55,7 +55,7 @@ priv fn raw_args_have_flag(args: [std.bytes.Bytes], flag: str) -> bool {
         let text = try {
             std.bytes.to_str(arg.view_of())?
         } catch {
-            std.Malformed { .. } => continue,
+            std.Malformed {.. } => continue,
         }
         if text == "--" {
             return false
@@ -124,26 +124,26 @@ priv fn process_file(check: bool, path: str) -> FileOutcome needs { std.sys.Fs }
     let src: str = try {
         std.sys.Fs.read_text(path)?
     } catch {
-        std.sys.IoError { kind, .. } => return .Failed { line: format_io_diagnostic(path, kind) },
-        std.Malformed { .. } => return .Failed { line: format_invalid_utf8(path) },
+        std.sys.IoError { kind,.. } => return.Failed { line: format_io_diagnostic(path, kind) },
+        std.Malformed {.. } => return.Failed { line: format_invalid_utf8(path) },
     }
     let formatted: str = try {
         format_source(src)?
     } catch {
-        err => return .Failed { line: format_format_error(path, src, err) },
+        err => return.Failed { line: format_format_error(path, src, err) },
     }
     if formatted == src {
-        return .Unchanged
+        return.Unchanged
     }
     if check {
-        return .Changed
+        return.Changed
     }
     try {
         write_in_place(path, formatted)?
     } catch {
-        std.sys.IoError { kind, .. } => return .Failed { line: format_io_diagnostic(path, kind) },
+        std.sys.IoError { kind,.. } => return.Failed { line: format_io_diagnostic(path, kind) },
     }
-    .Changed
+        .Changed
 }
 
 /// Write `text` through `path` in place (open with truncate, then write), which
@@ -160,7 +160,7 @@ fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
         std.sys.Stdio.write_out(text)?
         0
     } catch {
-        std.sys.IoError { .. } => 2,
+        std.sys.IoError {.. } => 2,
     }
 }
 
@@ -171,7 +171,7 @@ priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
     try {
         while std.sys.Stdio.read_in(mut bytes)? > 0u64 {}
     } catch {
-        std.sys.IoError { kind, .. } => {
+        std.sys.IoError { kind,.. } => {
             std.sys.Stdio.eprintln(format_io_diagnostic("<stdin>", kind))
             return 2
         },
@@ -179,7 +179,7 @@ priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
     let src: str = try {
         bytes.to_str()?
     } catch {
-        std.Malformed { .. } => {
+        std.Malformed {.. } => {
             std.sys.Stdio.eprintln(format_invalid_utf8("<stdin>"))
             return 2
         },

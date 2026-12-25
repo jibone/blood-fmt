@@ -4,7 +4,7 @@ fn validate_delimiters(src: str) -> Result<(), FormatError> {
     let tokens = try {
         lex(src)?
     } catch {
-        LexError { at, message } => return .Err(.Source { at: at, message: message }),
+        LexError { at, message } => return.Err(.Source { at: at, message: message }),
     }
     let stack: Vec<OpenDelimiter> = Vec.new()
     for tok in tokens {
@@ -20,8 +20,8 @@ fn delimiter_error_at(src: str) -> u64 {
         validate_delimiters(src)?
         999999u64
     } catch {
-        FormatError.Source { at, .. } => at,
-        FormatError.Internal { .. } => 888888u64,
+        FormatError.Source { at,.. } => at,
+        FormatError.Internal {.. } => 888888u64,
     }
 }
 
@@ -30,7 +30,7 @@ fn delimiter_error_message(src: str) -> str {
         validate_delimiters(src)?
         ""
     } catch {
-        FormatError.Source { message, .. } => message.clone(),
+        FormatError.Source { message,.. } => message.clone(),
         FormatError.Internal { detail } => detail.clone(),
     }
 }
@@ -42,7 +42,7 @@ fn first_content_token(src: str) -> Token fails { LexError } {
             return tok
         }
     }
-    Token { kind: .Eof, lo: 0, hi: 0 }
+    Token { kind:.Eof, lo: 0, hi: 0 }
 }
 
 fn assert_line_end(src: str, want: bool) fails { LexError } {
@@ -57,7 +57,7 @@ fn assert_line_start(src: str, want: bool) fails { LexError } {
 
 fn brace_stack() -> Vec<OpenDelimiter> {
     let stack: Vec<OpenDelimiter> = Vec.new()
-    stack.push(OpenDelimiter { kind: .Brace, at: 0 })
+    stack.push(OpenDelimiter { kind:.Brace, at: 0 })
     stack
 }
 
@@ -85,8 +85,8 @@ test "line indentation accounts for depth, leading closers, and comment-only lin
     let empty: Vec<OpenDelimiter> = Vec.new()
     let no_code = LineInfo {
         has_code: false,
-        first_code: Token { kind: .Comment, lo: 0, hi: 2 },
-        last_code: Token { kind: .Comment, lo: 0, hi: 2 },
+        first_code: Token { kind:.Comment, lo: 0, hi: 2 },
+        last_code: Token { kind:.Comment, lo: 0, hi: 2 },
         leading_closers: 0,
         has_top_level_arrow: false,
     }
@@ -108,16 +108,16 @@ test "line indentation accounts for depth, leading closers, and comment-only lin
 
     let closer_info = LineInfo {
         has_code: true,
-        first_code: Token { kind: .Punct, lo: 0, hi: 1 },
-        last_code: Token { kind: .Punct, lo: 0, hi: 1 },
+        first_code: Token { kind:.Punct, lo: 0, hi: 1 },
+        last_code: Token { kind:.Punct, lo: 0, hi: 1 },
         leading_closers: 1,
         has_top_level_arrow: false,
     }
     assert line_indent("}", braces, closer_info, true) == 0
 
     let nested: Vec<OpenDelimiter> = Vec.new()
-    nested.push(OpenDelimiter { kind: .Brace, at: 0 })
-    nested.push(OpenDelimiter { kind: .Paren, at: 1 })
+    nested.push(OpenDelimiter { kind:.Brace, at: 0 })
+    nested.push(OpenDelimiter { kind:.Paren, at: 1 })
     let plus_tok = first_content_token("+")?
     let plus_info = LineInfo {
         has_code: true,
@@ -131,13 +131,13 @@ test "line indentation accounts for depth, leading closers, and comment-only lin
 
     // Multiple leading closers reduce effective depth by their count.
     let triple: Vec<OpenDelimiter> = Vec.new()
-    triple.push(OpenDelimiter { kind: .Brace, at: 0 })
-    triple.push(OpenDelimiter { kind: .Paren, at: 1 })
-    triple.push(OpenDelimiter { kind: .Bracket, at: 2 })
+    triple.push(OpenDelimiter { kind:.Brace, at: 0 })
+    triple.push(OpenDelimiter { kind:.Paren, at: 1 })
+    triple.push(OpenDelimiter { kind:.Bracket, at: 2 })
     let two_closers = LineInfo {
         has_code: true,
-        first_code: Token { kind: .Punct, lo: 0, hi: 1 },
-        last_code: Token { kind: .Punct, lo: 1, hi: 2 },
+        first_code: Token { kind:.Punct, lo: 0, hi: 1 },
+        last_code: Token { kind:.Punct, lo: 1, hi: 2 },
         leading_closers: 2,
         has_top_level_arrow: false,
     }

@@ -59,14 +59,14 @@ test "line ending picks the first inter-token break, including edges" {
 
 test "content end trims only comment and shebang trailing spaces and tabs" {
     let comment = "// hi  \t"
-    let ct = Token { kind: .Comment, lo: 0, hi: comment.len() }
+    let ct = Token { kind:.Comment, lo: 0, hi: comment.len() }
     assert comment[ct.lo..content_end(comment, ct)] == "// hi"
 
     let shebang = "#! /bin/blood \t "
-    let st = Token { kind: .Shebang, lo: 0, hi: shebang.len() }
+    let st = Token { kind:.Shebang, lo: 0, hi: shebang.len() }
     assert shebang[st.lo..content_end(shebang, st)] == "#! /bin/blood"
 
     let word = "abc  \t"
-    let wt = Token { kind: .Word, lo: 0, hi: word.len() }
+    let wt = Token { kind:.Word, lo: 0, hi: word.len() }
     assert content_end(word, wt) == word.len()
 }

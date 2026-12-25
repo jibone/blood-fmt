@@ -9,7 +9,7 @@ fn lex_error_at(src: str) -> u64 {
         let _ = lex(src)?
         999999u64
     } catch {
-        LexError { at, .. } => at,
+        LexError { at,.. } => at,
     }
 }
 
@@ -18,7 +18,7 @@ fn lex_error_message(src: str) -> str {
         let _ = lex(src)?
         ""
     } catch {
-        LexError { message, .. } => message.clone(),
+        LexError { message,.. } => message.clone(),
     }
 }
 
@@ -34,12 +34,12 @@ test "lexer spans and kinds" {
     let src = "a\r\n12u8 \"é\" '界'->\r"
     let ts = lex_ok(src)?
     assert ts.len() == 6
-    assert ts[0].kind is .Word
-    assert ts[1].kind is .Number
-    assert ts[2].kind is .String
-    assert ts[3].kind is .Char
-    assert ts[4].kind is .Punct
-    assert ts[5].kind is .Eof
+    assert ts[0].kind is.Word
+    assert ts[1].kind is.Number
+    assert ts[2].kind is.String
+    assert ts[3].kind is.Char
+    assert ts[4].kind is.Punct
+    assert ts[5].kind is.Eof
     let texts: Vec<str> = ["a", "12u8", "\"é\"", "'界'", "->", ""]
     let starts: Vec<u64> = [0, 3, 8, 13, 18, 21]
     for i in 0..6 {
@@ -59,22 +59,22 @@ test "lexer separates operators by longest match and does not fold signs" {
     }
     let empty = lex_ok("")?
     assert empty.len() == 1
-    assert empty[0].kind is .Eof
+    assert empty[0].kind is.Eof
 }
 
 test "lexer emits comments for both line and doc comments" {
     let src = "// c\n/// doc\n//// four\nx"
     let ts = lex_ok(src)?
     assert ts.len() == 5
-    assert ts[0].kind is .Comment
+    assert ts[0].kind is.Comment
     assert token_text(src, ts[0]) == "// c"
-    assert ts[1].kind is .Comment
+    assert ts[1].kind is.Comment
     assert token_text(src, ts[1]) == "/// doc"
-    assert ts[2].kind is .Comment
+    assert ts[2].kind is.Comment
     assert token_text(src, ts[2]) == "//// four"
-    assert ts[3].kind is .Word
+    assert ts[3].kind is.Word
     assert token_text(src, ts[3]) == "x"
-    assert ts[4].kind is .Eof
+    assert ts[4].kind is.Eof
 
     let tight = "a//b\r\nc"
     let tt = lex_ok(tight)?
@@ -89,34 +89,34 @@ test "lexer emits comments for both line and doc comments" {
 test "shebang and leading BOM" {
     let src = "#!/usr/bin/env blood\nfn main() {}"
     let ts = lex_ok(src)?
-    assert ts[0].kind is .Shebang
+    assert ts[0].kind is.Shebang
     assert token_text(src, ts[0]) == "#!/usr/bin/env blood"
     assert ts[0].lo == 0
     assert ts[0].hi == 20
-    assert ts[1].kind is .Word
+    assert ts[1].kind is.Word
     assert token_text(src, ts[1]) == "fn"
     assert ts[1].lo == 21
 
     let bom = std.text.from_scalar(0xFEFFu32)
     let with_bom = "${bom}fn main() {}"
     let tb = lex_ok(with_bom)?
-    assert tb[0].kind is .Bom
+    assert tb[0].kind is.Bom
     assert tb[0].lo == 0
     assert tb[0].hi == 3
-    assert tb[1].kind is .Word
+    assert tb[1].kind is.Word
     assert token_text(with_bom, tb[1]) == "fn"
     assert tb[1].lo == 3
 
     let only = lex_ok(bom)?
     assert only.len() == 2
-    assert only[0].kind is .Bom
-    assert only[1].kind is .Eof
+    assert only[0].kind is.Bom
+    assert only[1].kind is.Eof
     assert only[1].lo == 3
 
     let sh = "${bom}#!/usr/bin/env blood\nfn main() {}"
     let tsh = lex_ok(sh)?
-    assert tsh[0].kind is .Bom
-    assert tsh[1].kind is .Shebang
+    assert tsh[0].kind is.Bom
+    assert tsh[1].kind is.Shebang
     assert token_text(sh, tsh[1]) == "#!/usr/bin/env blood"
 }
 
@@ -144,25 +144,25 @@ test "lexer refuses unsupported tokens at their source byte" {
     assert lex_error_at("@#") == 0
     assert lex_error_at("@#xyz") == 0
     let pin = lex_ok("@#1f")?
-    assert pin[0].kind is .Pin
+    assert pin[0].kind is.Pin
     assert token_text("@#1f", pin[0]) == "@#1f"
     let pin_up = lex_ok("@#1F")?
-    assert pin_up[0].kind is .Pin
+    assert pin_up[0].kind is.Pin
     assert token_text("@#1F", pin_up[0]) == "@#1"
-    assert pin_up[1].kind is .Word
+    assert pin_up[1].kind is.Word
     assert token_text("@#1F", pin_up[1]) == "F"
     let dollar = lex_ok("$$x")?
-    assert dollar[0].kind is .Punct
+    assert dollar[0].kind is.Punct
     assert token_text("$$x", dollar[0]) == "$$"
-    assert dollar[1].kind is .Word
+    assert dollar[1].kind is.Word
     assert token_text("$$x", dollar[1]) == "x"
 }
 
 test "strings and chars basic forms and refusals" {
-    assert lex_ok("\"$$name\"")?[0].kind is .String
-    assert lex_ok("\"$${x}\"")?[0].kind is .String
-    assert lex_ok("\"a\\n\"")?[0].kind is .String
-    assert lex_ok("\"a\n\"")?[0].kind is .String
+    assert lex_ok("\"$$name\"")?[0].kind is.String
+    assert lex_ok("\"$${x}\"")?[0].kind is.String
+    assert lex_ok("\"a\\n\"")?[0].kind is.String
+    assert lex_ok("\"a\n\"")?[0].kind is.String
     assert lex_error_at("\"\"\"") == 0
     assert lex_error_at("a \"unfinished") == 2
     assert lex_error_at("''") == 0
@@ -180,7 +180,7 @@ test "lexer checks decimal literals and rejects unsupported number forms" {
     for text in good {
         let ts = lex_ok(text)?
         assert ts.len() == 2
-        assert ts[0].kind is .Number
+        assert ts[0].kind is.Number
         assert token_text(text, ts[0]) == text
     }
 }
@@ -197,7 +197,7 @@ test "lexer refuses gap underscores in fractions and exponents" {
     for text in good {
         let ts = lex_ok(text)?
         assert ts.len() == 2
-        assert ts[0].kind is .Number
+        assert ts[0].kind is.Number
     }
     let field = lex_ok("1._2")?
     assert field.len() == 4
@@ -216,7 +216,7 @@ test "radix literals accept upper/lower prefixes and refuse malformed ones" {
     for text in ok {
         let ts = lex_ok(text)?
         assert ts.len() == 2
-        assert ts[0].kind is .Number
+        assert ts[0].kind is.Number
         assert token_text(text, ts[0]) == text
     }
     let bad: Vec<str> = [
@@ -247,9 +247,9 @@ test "signed minimum keeps its sign and number as separate tokens" {
     for (src, number_text) in cases {
         let ts = lex_ok(src)?
         assert ts.len() == 3
-        assert ts[0].kind is .Punct
+        assert ts[0].kind is.Punct
         assert token_text(src, ts[0]) == "-"
-        assert ts[1].kind is .Number
+        assert ts[1].kind is.Number
         assert token_text(src, ts[1]) == number_text
     }
     for src in [
@@ -259,9 +259,9 @@ test "signed minimum keeps its sign and number as separate tokens" {
     ] {
         let ts = lex_ok(src)?
         assert ts.len() == 3
-        assert ts[0].kind is .Punct
+        assert ts[0].kind is.Punct
         assert token_text(src, ts[0]) == "-"
-        assert ts[1].kind is .Number
+        assert ts[1].kind is.Number
     }
     assert lex_error_at("128i8") == 0
     assert lex_error_at("-129i8") == 1
@@ -289,7 +289,7 @@ test "member-dot tuple index does not consume a fraction" {
     assert ts.len() == 4
     assert token_text(src, ts[0]) == "pair"
     assert token_text(src, ts[1]) == "."
-    assert ts[2].kind is .Number
+    assert ts[2].kind is.Number
     assert token_text(src, ts[2]) == "0"
 }
 
@@ -301,12 +301,12 @@ test "raw strings and raw identifiers share the r prefix safely" {
     for i in 0..texts.len() {
         assert token_text(src, ts[i]) == texts[i]
     }
-    assert ts[0].kind is .Word
-    assert ts[1].kind is .String
-    assert ts[6].kind is .Word
-    assert ts[7].kind is .Word
-    assert ts[8].kind is .String
-    assert lex_ok("r#_x")?[0].kind is .Word
+    assert ts[0].kind is.Word
+    assert ts[1].kind is.String
+    assert ts[6].kind is.Word
+    assert ts[7].kind is.Word
+    assert ts[8].kind is.String
+    assert lex_ok("r#_x")?[0].kind is.Word
     assert token_text("r#_x", lex_ok("r#_x")?[0]) == "r#_x"
     assert lex_error_at("r#") == 1
     assert lex_error_at("r#1") == 1
@@ -323,9 +323,9 @@ test "tagged strings are a word followed by an adjacent string token" {
     let src = "sql\"SELECT 1\""
     let ts = lex_ok(src)?
     assert ts.len() == 3
-    assert ts[0].kind is .Word
+    assert ts[0].kind is.Word
     assert token_text(src, ts[0]) == "sql"
-    assert ts[1].kind is .String
+    assert ts[1].kind is.String
     assert token_text(src, ts[1]) == "\"SELECT 1\""
     assert ts[0].hi == ts[1].lo
 
@@ -335,7 +335,7 @@ test "tagged strings are a word followed by an adjacent string token" {
     assert token_text(dotted, td[0]) == "http"
     assert token_text(dotted, td[1]) == "."
     assert token_text(dotted, td[2]) == "html"
-    assert td[3].kind is .String
+    assert td[3].kind is.String
     assert td[2].hi == td[3].lo
 
     let spaced = "sql \"hi\""
@@ -354,17 +354,17 @@ test "NUL bytes are refused outside literals/comments and accepted in comments" 
     let line_comment = "// a${nul}b"
     let lt = lex_ok(line_comment)?
     assert lt.len() == 2
-    assert lt[0].kind is .Comment
+    assert lt[0].kind is.Comment
     assert token_text(line_comment, lt[0]) == line_comment
 
     let doc = "/// a${nul}b"
     let dt = lex_ok(doc)?
-    assert dt[0].kind is .Comment
+    assert dt[0].kind is.Comment
     assert token_text(doc, dt[0]) == doc
 
     let shebang = "#!/usr/bin/env blood${nul}\nfn f() {}"
     let st = lex_ok(shebang)?
-    assert st[0].kind is .Shebang
+    assert st[0].kind is.Shebang
     assert token_text(shebang, st[0]) == "#!/usr/bin/env blood${nul}"
 }
 
@@ -372,13 +372,13 @@ test "U+FEFF inside strings, chars, comments, and doc comments is accepted" {
     let bom = std.text.from_scalar(0xFEFFu32)
     let src = "/// ${bom}doc\n// ${bom}comment\nfn f() { let s = \"${bom}\"; let c = '${bom}' }\n"
     let ts = lex_ok(src)?
-    assert ts[0].kind is .Comment
-    assert ts[1].kind is .Comment
+    assert ts[0].kind is.Comment
+    assert ts[1].kind is.Comment
     let saw_string = false
     let saw_char = false
     for t in ts {
-        if t.kind is .String { saw_string = true }
-        if t.kind is .Char { saw_char = true }
+        if t.kind is.String { saw_string = true }
+        if t.kind is.Char { saw_char = true }
     }
     assert saw_string
     assert saw_char
@@ -388,9 +388,9 @@ test "shebang at EOF without a trailing newline lexes" {
     let src = "#!/usr/bin/env blood"
     let ts = lex_ok(src)?
     assert ts.len() == 2
-    assert ts[0].kind is .Shebang
+    assert ts[0].kind is.Shebang
     assert token_text(src, ts[0]) == src
-    assert ts[1].kind is .Eof
+    assert ts[1].kind is.Eof
     assert ts[1].lo == src.len()
 }
 
@@ -415,13 +415,13 @@ test "doc comments reset signed-minimum context but line comments do not" {
     let src = "-// note\n128i8"
     let ts = lex_ok(src)?
     assert ts.len() == 4
-    assert ts[0].kind is .Punct
+    assert ts[0].kind is.Punct
     assert token_text(src, ts[0]) == "-"
-    assert ts[1].kind is .Comment
+    assert ts[1].kind is.Comment
     assert token_text(src, ts[1]) == "// note"
-    assert ts[2].kind is .Number
+    assert ts[2].kind is.Number
     assert token_text(src, ts[2]) == "128i8"
-    assert ts[3].kind is .Eof
+    assert ts[3].kind is.Eof
 }
 
 test "shared keyword table matches the reference families" {
@@ -479,7 +479,7 @@ test "shared punctuation table matches the reference table" {
     for p in PUNCT_SPELLINGS {
         let ts = lex_ok(p)?
         assert ts.len() == 2
-        assert ts[0].kind is .Punct
+        assert ts[0].kind is.Punct
         assert token_text(p, ts[0]) == p
     }
 }
