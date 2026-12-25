@@ -1,4 +1,265 @@
 /// Pure horizontal spacing decisions (`space_between`).
 ///
-/// Implemented in Milestone 5 (see `blood-fmt-mvp.md` §6).
+/// Implements the centralized spacing table for `blood-fmt-mvp.md` §6.
+/// The renderer computes only the adjacent tokens, the token before `prev`
+/// when one exists on the same line, and whether the original gap contained
+/// horizontal whitespace; every spacing rule lives here.
 namespace blood_fmt
+
+/// Whether `tok` is punctuation with exactly `spelling`.
+priv fn is_punct_spelling(src: str, tok: Token, spelling: str) -> bool {
+    if !(tok.kind is .Punct) {
+        return false
+    }
+    token_text(src, tok) == spelling
+}
+
+/// Punctuation with no space before it (except `}`, handled by the brace rule).
+priv fn has_no_space_before(src: str, tok: Token) -> bool {
+    if !(tok.kind is .Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    text == "," || text == ";" || text == ")" || text == "]" || text == "."
+        || text == ".." || text == "..." || text == ":" || text == "?"
+}
+
+/// Punctuation with no space after it.
+priv fn has_no_space_after(src: str, tok: Token) -> bool {
+    if !(tok.kind is .Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    text == "(" || text == "[" || text == "." || text == ".." || text == "..."
+        || text == "@" || text == "$"
+}
+
+/// Ambiguous tokens whose original horizontal whitespace presence is preserved (§6.4).
+priv fn is_ambiguous_spacing_token(src: str, tok: Token) -> bool {
+    if !(tok.kind is .Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    text == "<" || text == ">" || text == ">>" || text == "|"
+}
+
+/// Unary prefix operators that bind directly to their operand.
+priv fn is_unary_prefix_operator(src: str, tok: Token) -> bool {
+    if !(tok.kind is .Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    text == "!" || text == "~"
+}
+
+/// Whether `tok` is `-` acting as a unary operator given the previous token
+/// (`before = .None` means line start). Unary at line start or after an
+/// operator, opener, `,`, `:`, or keyword (§6.3).
+priv fn is_unary_minus(src: str, tok: Token, before: Option<Token>) -> bool {
+    if !is_punct_spelling(src, tok, "-") {
+        return false
+    }
+    match before {
+        .None => true,
+        .Some(prev) => {
+            if prev.kind is .Word {
+                return is_keyword(token_text(src, prev))
+            }
+            if prev.kind is .Punct {
+                let text = token_text(src, prev)
+                if is_binary_operator(text) {
+                    return true
+                }
+                if text == "(" || text == "[" || text == "{" || text == "," || text == ":"
+                    || text == "!" || text == "~" || text == ".." || text == "..." {
+                    return true
+                }
+            }
+            false
+        }
+    }
+}
+
+/// Dot-only punctuation tokens that merge with an adjacent dot token.
+priv fn is_dot_token(text: str) -> bool {
+    text == "." || text == ".." || text == "..."
+}
+
+/// Whether joining `prev` and `next` with no space changes how Blood lexes
+/// (§6.6). Word/number merges and punctuation that would form a longer token,
+/// comment, or rejected form are covered.
+priv fn would_merge(src: str, prev: Token, next: Token) -> bool {
+    if prev.kind is .Word && (next.kind is .Word || next.kind is .Number) {
+        return true
+    }
+    if prev.kind is .Number && (next.kind is .Word || next.kind is .Number) {
+        return true
+    }
+    if prev.kind is .Punct && next.kind is .Punct {
+        let a = token_text(src, prev)
+        let b = token_text(src, next)
+        if a == "/" && (b == "/" || b == "*") {
+            return true
+        }
+        if a == "-" && b == ">" {
+            return true
+        }
+        if is_dot_token(a) && is_dot_token(b) {
+            return true
+        }
+        if a == "<" && (b == "<" || b == "=") {
+            return true
+        }
+        if a == ">" && (b == ">" || b == "=") {
+            return true
+        }
+        if a == "=" && (b == "=" || b == ">") {
+            return true
+        }
+        if a == "!" && b == "=" {
+            return true
+        }
+        if a == "&" && b == "&" {
+            return true
+        }
+        if a == "|" && b == "|" {
+            return true
+        }
+        if a == "?" && b == "?" {
+            return true
+        }
+        if a == ":" && b == ":" {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether an optional context token has the `Number` kind.
+priv fn option_is_number(tok: Option<Token>) -> bool {
+    match tok {
+        .Some(t) => t.kind is .Number,
+        .None => false,
+    }
+}
+
+/// Whether a single `Number . Number` dot is on this gap; joining the dot
+/// back onto both numbers would lex as one numeric token or float suffix.
+priv fn is_number_dot_number_gap(
+    src: str,
+    prev: Token,
+    next: Token,
+    prev_prev: Option<Token>,
+    next_next: Option<Token>,
+) -> bool {
+    if is_punct_spelling(src, next, ".") && prev.kind is .Number && option_is_number(next_next) {
+        return true
+    }
+    if is_punct_spelling(src, prev, ".") && next.kind is .Number && option_is_number(prev_prev) {
+        return true
+    }
+    false
+}
+
+/// Whether a single space separates `prev` and `next` on the same rendered
+/// line. `prev_prev` / `next_next` are the adjacent tokens on the same line
+/// when present; `gap_had_space` records whether the original gap was
+/// non-empty.
+priv fn space_between(
+    src: str,
+    prev: Token,
+    next: Token,
+    prev_prev: Option<Token>,
+    next_next: Option<Token>,
+    gap_had_space: bool,
+) -> bool {
+    // A trailing comment after code is separated by exactly one space.
+    if next.kind is .Comment {
+        return true
+    }
+
+    // Preserve original whitespace presence around ambiguous tokens (§6.4).
+    if is_ambiguous_spacing_token(src, prev) || is_ambiguous_spacing_token(src, next) {
+        return gap_had_space
+    }
+
+    // Tagged strings: Word + String adjacency stays empty only when the
+    // original gap was empty; original whitespace is preserved as one space.
+    if prev.kind is .Word && next.kind is .String {
+        return gap_had_space
+    }
+
+    // Never let two tokens merge into a different lexical token (§6.6).
+    if would_merge(src, prev, next) {
+        return true
+    }
+
+    // Number `.` Number keeps its original gap presence so the dot does not
+    // merge back into the first number (§6.6 overrides the dot no-space rule).
+    if is_number_dot_number_gap(src, prev, next, prev_prev, next_next) {
+        return gap_had_space
+    }
+
+    // Unary prefix operators bind to their operand.
+    if is_unary_prefix_operator(src, prev) {
+        return false
+    }
+    if is_unary_minus(src, prev, prev_prev) {
+        return false
+    }
+
+    // Closing brace: no space after `{`, otherwise one space before it.
+    if is_punct_spelling(src, next, "}") {
+        return !is_punct_spelling(src, prev, "{")
+    }
+
+    // Punctuation that binds to its left/right neighbour.
+    if has_no_space_before(src, next) {
+        return false
+    }
+    if has_no_space_after(src, prev) {
+        return false
+    }
+
+    // Opening brace: one space before unless handled above as no-space-after
+    // for `(`, `[`, `.`, `..`, `...`, `@`, `$`.
+    if is_punct_spelling(src, next, "{") {
+        return true
+    }
+
+    // Opening brace/body: one space after unless immediately closed.
+    if is_punct_spelling(src, prev, "{") {
+        return true
+    }
+
+    // Calls/declarations vs indexing: keyword before `(` or `[` gets a space;
+    // a non-keyword word, `)`, `]`, or postfix `?` binds directly.
+    if is_punct_spelling(src, next, "(") || is_punct_spelling(src, next, "[") {
+        if prev.kind is .Word {
+            return is_keyword(token_text(src, prev))
+        }
+        if is_punct_spelling(src, prev, ")") || is_punct_spelling(src, prev, "]")
+            || is_punct_spelling(src, prev, "?") {
+            return false
+        }
+    }
+
+    // Comma, semicolon, and colon are followed by one space on the same line.
+    if is_punct_spelling(src, prev, ",") || is_punct_spelling(src, prev, ";")
+        || is_punct_spelling(src, prev, ":") {
+        return true
+    }
+
+    // Binary/assignment operators get one space on both sides. Unary `-` was
+    // handled above for the after side; on the before side it follows the
+    // previous token's normal rule, so it is not treated as binary here.
+    if prev.kind is .Punct && is_binary_operator(token_text(src, prev)) {
+        return true
+    }
+    if next.kind is .Punct && !is_unary_minus(src, next, .Some(prev))
+        && is_binary_operator(token_text(src, next)) {
+        return true
+    }
+
+    true
+}

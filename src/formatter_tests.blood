@@ -108,9 +108,9 @@ test "formatter copies multiline token contents byte-for-byte" {
     assert_fmt(in_code, want)?
 }
 
-test "renderer computes indentation and preserves same-line gaps until milestone 5" {
-    assert_fmt("a  +  b\tc", "a  +  b\tc\n")?
-    assert_fmt("  fn main ()  {}\n", "fn main ()  {}\n")?
+test "renderer computes indentation and normalizes same-line spacing" {
+    assert_fmt("a  +  b\tc", "a + b c\n")?
+    assert_fmt("  fn main ()  {}\n", "fn main() {}\n")?
     assert_fmt("fn f() {\n\tx()\n}\n", "fn f() {\n    x()\n}\n")?
 }
 
@@ -198,6 +198,131 @@ test "formatter reports delimiter balance errors at source offsets" {
 test "formatter surfaces lexer failures with their source offset" {
     assert format_error_at("a /* note */") == 2
     assert format_error_message("a /* note */").contains("block comments")
+}
+
+test "formatter applies same-line spacing rules" {
+    assert_fmt("let x=1+2*3\n", "let x = 1 + 2 * 3\n")?
+    assert_fmt("foo ( 1 , 2 )\n", "foo(1, 2)\n")?
+    assert_fmt("x [ 0 ] = ( 1 + 2 )\n", "x[0] = (1 + 2)\n")?
+    assert_fmt("let xs: [u64]=[1,2]\n", "let xs: [u64] = [1, 2]\n")?
+    assert_fmt("@derive(Eq,Copy)\nstruct S {}\n", "@derive(Eq, Copy)\nstruct S {}\n")?
+    assert_fmt("foo ? .bar()\n", "foo?.bar()\n")?
+    assert_fmt("let x=-1\n", "let x = -1\n")?
+    assert_fmt("a - -1\n", "a - -1\n")?
+    assert_fmt("if !x{~y}\n", "if !x { ~y }\n")?
+    assert_fmt("let x=1// note   \n", "let x = 1 // note\n")?
+
+    let want_dollar = r#"let h = $name"#
+    assert_fmt(r#"let h=$name"#, "${want_dollar}\n")?
+    let want_hole = r#"let h = $(x)"#
+    assert_fmt(r#"let h=$(x)"#, "${want_hole}\n")?
+}
+
+test "formatter applies brace and delimiter spacing" {
+    assert_fmt("fn f(){x}\n", "fn f() { x }\n")?
+    assert_fmt("fn f(){}\n", "fn f() {}\n")?
+    assert_fmt("let x={a}\n", "let x = { a }\n")?
+    assert_fmt("f({x})\n", "f({ x })\n")?
+    assert_fmt("foo.{x}\n", "foo.{ x }\n")?
+    assert_fmt("x={ {y} }\n", "x = { { y } }\n")?
+}
+
+test "formatter preserves ambiguous spacing and tagged strings" {
+    assert_fmt("let v: Vec<T> = Vec<U>{}\n", "let v: Vec<T> = Vec<U>{}\n")?
+    assert_fmt("let v: Vec < T > = Vec < U > {}\n", "let v: Vec < T > = Vec < U > {}\n")?
+    assert_fmt("a< b\n", "a< b\n")?
+    assert_fmt("a >>b\n", "a >>b\n")?
+    assert_fmt("a||b\n", "a || b\n")?
+    assert_fmt("let s=tag\"hi\"\n", "let s = tag\"hi\"\n")?
+    assert_fmt("let s=tag \"hi\"\n", "let s = tag \"hi\"\n")?
+    assert_fmt("let s=foo.bar\"hi\"\n", "let s = foo.bar\"hi\"\n")?
+    assert_fmt("let s=b\"hi\"\n", "let s = b\"hi\"\n")?
+}
+
+test "formatter keeps spaces where adjacent tokens would merge" {
+    assert_fmt("let x=1 u8\n", "let x = 1 u8\n")?
+    assert_fmt("let x=1u8\n", "let x = 1u8\n")?
+    assert_fmt("a  b\n", "a b\n")?
+    assert_fmt("let x=a / / b\n", "let x = a / / b\n")?
+    assert_fmt("let x = 1 2\n", "let x = 1 2\n")?
+    assert_fmt("let x=1 . 5\n", "let x = 1 . 5\n")?
+    assert_fmt("let x=1. 5\n", "let x = 1. 5\n")?
+    assert_fmt("let x=1 .5\n", "let x = 1 .5\n")?
+    assert_fmt("let x=1 . 0x10\n", "let x = 1 . 0x10\n")?
+}
+
+test "formatter classifies minus as unary after prefix and range operators" {
+    assert_fmt("let x=!-1\n", "let x = !-1\n")?
+    assert_fmt("let x=~-1\n", "let x = ~-1\n")?
+    assert_fmt("let r=0..-1\n", "let r = 0..-1\n")?
+    assert_fmt("let r=0...-1\n", "let r = 0...-1\n")?
+}
+
+fn spacing_verify_detail(src: str, out: str) -> str fails { LexError } {
+    let tokens = lex(src)?
+    try {
+        verify_relex(src, tokens, out)?
+        ""
+    } catch {
+        FormatError.Internal { detail } => detail.clone(),
+        FormatError.Source { .. } => "unexpected source error",
+    }
+}
+
+test "re-lex verification rejects changed tokens and comments" {
+    let src = "let x = 1 // note\n"
+    assert spacing_verify_detail(src, src)? == ""
+    assert spacing_verify_detail(src, "let y = 1 // note\n")?.contains("token 1 changed text")
+    assert spacing_verify_detail(src, "let x = 2 // note\n")?.contains("token 3 changed text")
+    assert spacing_verify_detail(src, "let 1 = x // note\n")?.contains("changed kind")
+    assert spacing_verify_detail(src, "let x = 1\n")?.contains("token count changed")
+    assert spacing_verify_detail(src, "let x = 1 // other\n")?.contains("token 4 changed text")
+    assert spacing_verify_detail(src, "let x = 1 // note\nlet")?.contains("token count changed")
+    assert spacing_verify_detail(src, "let x = 1 /*\n")?.contains("failed to re-lex")
+    // Moving a comment across code is rejected even though both subsequences match.
+    let moved = "let x = 1\n// note\n"
+    assert spacing_verify_detail("let x = 1\n// note\n", "// note\nlet x = 1\n")?.contains("changed kind")
+    assert spacing_verify_detail("let x = 1\n// note\n", moved)? == ""
+}
+
+test "re-lex verification permits trimmed comment and shebang whitespace" {
+    let src = "let x = 1 // note   \n"
+    assert spacing_verify_detail(src, "let x = 1 // note\n")? == ""
+    let sh = "#!/usr/bin/env blood  \nfn main() {}\n"
+    assert spacing_verify_detail(sh, "#!/usr/bin/env blood\nfn main() {}\n")? == ""
+    let bom = std.text.from_scalar(0xFEFFu32)
+    assert spacing_verify_detail("${bom}// note\n", "${bom}// note\n")? == ""
+}
+
+test "formatter normalizes spacing around multiline tokens without touching contents" {
+    assert_fmt(
+        "fn f(){\nlet s=\"\"\"\n a  \n\"\"\"+t\n}\n",
+        "fn f() {\n    let s = \"\"\"\n a  \n\"\"\" + t\n}\n"
+    )?
+}
+
+test "spacing output is idempotent and preserves tokens" {
+    let samples: Vec<str> = [
+        "let x=1+2*3\n",
+        "fn f(){x}\n",
+        "@derive(Eq,Copy)\nstruct S {}\n",
+        "let v: Vec<T> = Vec<U>{}\n",
+        "a< b\n",
+        "a - -1\n",
+        "let s=tag\"hi\"\n",
+        "let s=tag \"hi\"\n",
+        "let x=1 u8\n",
+        "let x=a / / b\n",
+        "let x=1 . 5\n",
+        "let x=1 . 0x10\n",
+        "let x=!-1\n",
+        "let r=0..-1\n",
+        "let x=1// note   \n",
+    ]
+    for src in samples {
+        assert_idempotent(src)?
+        assert_preserves(src)?
+    }
 }
 
 test "formatter is idempotent and preserves tokens and comments" {
