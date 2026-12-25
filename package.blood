@@ -2,4 +2,5 @@ Package {
     name: "blood_fmt"
     version: "0.1.0"
     entry: "blood_fmt.main"
+    unloaded: ["fixtures/*.blood"]
 }

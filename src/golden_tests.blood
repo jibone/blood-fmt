@@ -1,0 +1,46 @@
+namespace blood_fmt
+
+/// Fixture stems whose input already is canonical and must stay byte-identical.
+priv const CANONICAL_GOLDEN_FIXTURES: [str; 9] = [
+    "concurrency",
+    "cstr",
+    "for-mut-block-strings",
+    "hello-app",
+    "package-manifest",
+    "parse-bytes",
+    "positional-variants",
+    "return-arms",
+    "workspace-manifest",
+]
+
+test "golden fixtures format to expected output and stay idempotent" {
+    provide { std.sys.SystemFs } {
+        let entries = std.sys.Fs.list("fixtures")?
+        entries.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) })
+        let count = 0u64
+        for entry in entries {
+            if entry.kind is std.sys.FileKind.File && entry.name.ends_with(".input.blood") {
+                let base = entry.name.replace(".input.blood", "")
+                let input = std.sys.Fs.read_text("fixtures/${entry.name}")?
+                let expected = std.sys.Fs.read_text("fixtures/${base}.expected.blood")?
+                let got = format_source(input)?
+                assert got == expected
+                let twice = format_source(expected)?
+                assert twice == expected
+                count = count + 1u64
+            }
+        }
+        assert count == 11u64
+    }
+}
+
+test "canonical golden fixtures remain byte-identical" {
+    provide { std.sys.SystemFs } {
+        for name in CANONICAL_GOLDEN_FIXTURES {
+            let input = std.sys.Fs.read_text("fixtures/${name}.input.blood")?
+            let expected = std.sys.Fs.read_text("fixtures/${name}.expected.blood")?
+            assert input == expected
+            assert format_source(input)? == input
+        }
+    }
+}

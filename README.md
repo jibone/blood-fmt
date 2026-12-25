@@ -93,3 +93,23 @@ Manual verification without conform:
 
 Requires the Blood toolchain (0.0.21). Run `blood check` and `blood test` after
 edits, and `blood build -o ./blood-fmt` to build the binary.
+
+`blood test` includes the golden fixture pairs under `fixtures/` (see
+`fixtures/README.md`).
+
+### Corpus gate
+
+The external corpus gate builds the formatter and runs it over every `.blood`
+file in an `anomalyco/blood` checkout, verifying success, idempotence, token
+and comment preservation (with an independent tokenizer), and `--check`
+agreement. Pass the checkout path as an argument or via `BLOOD_REPO`:
+
+```sh
+tools/corpus_gate.sh ../blood
+# or
+BLOOD_REPO=../blood tools/corpus_gate.sh
+```
+
+The recorded reference checkout is commit
+`8e21fca5ff17b076b7e0f07ce73b66ee9ca4f054`. Failures are only allowed for paths
+listed in `tools/corpus-skips.txt`; the goal is an empty skip list.
