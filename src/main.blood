@@ -44,7 +44,7 @@ pub fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             std.sys.Stdio.eprintln(usage_error(message))
             2
         },
-        .Stdin => not_implemented("stdin mode"),
+        .Stdin => run_stdin(),
         .Format { check, paths } => run_path_mode(check, paths),
     }
 }
@@ -164,7 +164,33 @@ fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-fn not_implemented(mode: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("blood-fmt: $mode is not implemented yet")
-    2
+/// Stdin mode: read all of stdin, validate UTF-8, format it, and write only
+/// the formatted source to stdout. Failures report to stderr as `<stdin>`.
+priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        while std.sys.Stdio.read_in(mut bytes)? > 0u64 {}
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln(format_io_diagnostic("<stdin>", kind))
+            return 2
+        },
+    }
+    let src: str = try {
+        bytes.to_str()?
+    } catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln(format_invalid_utf8("<stdin>"))
+            return 2
+        },
+    }
+    let formatted: str = try {
+        format_source(src)?
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln(format_format_error("<stdin>", src, err))
+            return 2
+        },
+    }
+    write_stdout(formatted)
 }

@@ -1,0 +1,59 @@
+namespace blood_fmt
+
+test "stdin mode formats source to stdout and exits 0" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Stdio.Capture.feed_text("fn main ()  {}\n\n\n")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "fn main() {}\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "stdin mode formats empty and whitespace-only input to empty output" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Stdio.Capture.feed_text("  \n\t\n")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "stdin mode reports a located source error and writes nothing to stdout" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Stdio.Capture.feed_text(")\n")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: <stdin>:1:1: unmatched closing delimiter `)`\n"
+    }
+}
+
+test "stdin mode reports a located lexer error with <stdin> display name" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Stdio.Capture.feed_text("let x = \"unterminated\n")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: <stdin>:1:9: unterminated string\n"
+    }
+}
+
+test "stdin mode reports invalid UTF-8 without stdout" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Stdio.Capture.feed([0xffu8])
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: <stdin>: invalid UTF-8\n"
+    }
+}
