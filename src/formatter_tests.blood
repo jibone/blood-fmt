@@ -108,10 +108,91 @@ test "formatter copies multiline token contents byte-for-byte" {
     assert_fmt(in_code, want)?
 }
 
-test "renderer preserves same-line gaps and indentation until milestones 4 and 5" {
+test "renderer computes indentation and preserves same-line gaps until milestone 5" {
     assert_fmt("a  +  b\tc", "a  +  b\tc\n")?
     assert_fmt("  fn main ()  {}\n", "fn main ()  {}\n")?
-    assert_fmt("fn f() {\n\tx()\n}\n", "fn f() {\n\tx()\n}\n")?
+    assert_fmt("fn f() {\n\tx()\n}\n", "fn f() {\n    x()\n}\n")?
+}
+
+test "formatter indents nested delimiters, leading closers, and comment-only lines" {
+    assert_fmt(
+        "fn f() {\nlet xs = [\n1,\n2,\n]\n// note\nif x {\ny()\n}\n}\n",
+        "fn f() {\n    let xs = [\n        1,\n        2,\n    ]\n    // note\n    if x {\n        y()\n    }\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\nfoo(\n(\na\n))\n}\n",
+        "fn f() {\n    foo(\n        (\n            a\n    ))\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\nlet x = [\n(\n1\n)]\n}\n",
+        "fn f() {\n    let x = [\n        (\n            1\n    )]\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\nfoo(\n(\na\n),\n)\n}\n",
+        "fn f() {\n    foo(\n        (\n            a\n        ),\n    )\n}\n"
+    )?
+}
+
+test "formatter applies line-start continuation indentation to the first line" {
+    assert_fmt(".foo()\n", "    .foo()\n")?
+    assert_fmt("+ 1\n", "    + 1\n")?
+    assert_fmt("-1\n", "    -1\n")?
+    assert_fmt("// note\n", "// note\n")?
+}
+
+test "formatter applies continuation bonus only outside parens and resets on blank lines" {
+    assert_fmt(
+        "let x =\n1\n\t+ 2\n",
+        "let x =\n    1\n    + 2\n"
+    )?
+    assert_fmt(
+        "fn f() {\nx\n.y\n}\n",
+        "fn f() {\n    x\n        .y\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\nlet x =\na\n\nb\n}\n",
+        "fn f() {\n    let x =\n        a\n\n    b\n}\n"
+    )?
+    assert_fmt(
+        "let xs = [\na,\n+ b,\n]\n",
+        "let xs = [\n    a,\n    + b,\n]\n"
+    )?
+}
+
+test "formatter excludes separators from continuation and ignores comment-only line state" {
+    assert_fmt(
+        "fn f() {\nstruct S {\na: u64,\nb: u64,\n}\nmatch x {\n.A =>\nfoo(),\n}\n}\n",
+        "fn f() {\n    struct S {\n        a: u64,\n        b: u64,\n    }\n    match x {\n        .A =>\n        foo(),\n    }\n}\n"
+    )?
+    assert_fmt(
+        "let x =\n// note\na\n",
+        "let x =\n    // note\n    a\n"
+    )?
+    assert_fmt(
+        "fn f() {\nx\n// note\n.y\n}\n",
+        "fn f() {\n    x\n    // note\n        .y\n}\n"
+    )?
+}
+
+test "formatter indents around multiline string tokens without touching their contents" {
+    assert_fmt(
+        "fn f() {\nlet s = \"\"\"\n  hi  \n\"\"\"\nlet t = 1\n}\n",
+        "fn f() {\n    let s = \"\"\"\n  hi  \n\"\"\"\n    let t = 1\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\nlet s =\n\"\"\"\nline\n\"\"\"\n}\n",
+        "fn f() {\n    let s =\n        \"\"\"\nline\n\"\"\"\n}\n"
+    )?
+}
+
+test "formatter reports delimiter balance errors at source offsets" {
+    assert format_error_at("fn f() {\n}\n}") == 11
+    assert format_error_message("fn f() {\n}\n}").contains("unmatched closing delimiter")
+    assert format_error_at("fn f( { } ]") == 10
+    assert format_error_message("fn f( { } ]").contains("mismatched closing delimiter")
+    assert format_error_at("fn f() {\n") == 7
+    assert format_error_message("fn f() {\n").contains("unclosed delimiter")
+    assert format_error_at("fn f() {\n// )\nlet s = \")\"\n") == 7
 }
 
 test "formatter surfaces lexer failures with their source offset" {
