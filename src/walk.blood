@@ -1,0 +1,4 @@
+/// Recursive `.blood` discovery, exclusions, sorting, and dedupe.
+///
+/// Implemented in Milestone 6 (see `blood-fmt-mvp.md` §3.3).
+namespace blood_fmt

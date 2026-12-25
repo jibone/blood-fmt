@@ -1,0 +1,123 @@
+/// Gap, newline, comment, shebang, and BOM handling helpers.
+///
+/// Implements the trivia layer for Milestone 3 (see `blood-fmt-mvp.md` §4).
+namespace blood_fmt
+
+/// Whether a token carries source content (everything except `Bom` and `Eof`).
+priv fn is_content_token(kind: TokenKind) -> bool {
+    match kind {
+        .Bom => false,
+        .Eof => false,
+        _ => true,
+    }
+}
+
+/// Count line breaks in `src[lo..hi]`: `\r\n`, `\n`, and lone `\r` each count once.
+priv fn gap_break_count(src: str, lo: u64, hi: u64) -> u64 {
+    let bytes: [u8] = src
+    let i = lo
+    let count = 0
+    while i < hi {
+        let b = bytes[i]
+        if b == '\r' {
+            if i + 1 < hi && bytes[i + 1] == '\n' {
+                i = i + 2
+            } else {
+                i = i + 1
+            }
+            count = count + 1
+        } else if b == '\n' {
+            i = i + 1
+            count = count + 1
+        } else {
+            i = i + 1
+        }
+    }
+    count
+}
+
+/// Byte offset right after the last line break in `src[lo..hi]`, or `lo` if none.
+priv fn last_break_end(src: str, lo: u64, hi: u64) -> u64 {
+    let bytes: [u8] = src
+    let i = lo
+    let end = lo
+    while i < hi {
+        let b = bytes[i]
+        if b == '\r' {
+            if i + 1 < hi && bytes[i + 1] == '\n' {
+                i = i + 2
+            } else {
+                i = i + 1
+            }
+            end = i
+        } else if b == '\n' {
+            i = i + 1
+            end = i
+        } else {
+            i = i + 1
+        }
+    }
+    end
+}
+
+/// First line-break sequence in `src[lo..hi]`:
+/// `0` = none, `1` = LF or lone CR, `2` = CRLF.
+priv fn first_break_kind(src: str, lo: u64, hi: u64) -> u64 {
+    let bytes: [u8] = src
+    let i = lo
+    while i < hi {
+        let b = bytes[i]
+        if b == '\r' {
+            if i + 1 < hi && bytes[i + 1] == '\n' {
+                return 2
+            }
+            return 1
+        }
+        if b == '\n' {
+            return 1
+        }
+        i = i + 1
+    }
+    0
+}
+
+/// Rendered line ending chosen from the first line break in inter-token trivia.
+/// `\r\n` wins only when it is that first break; otherwise `\n` is used.
+priv fn line_ending(src: str, tokens: [Token]) -> str {
+    if tokens.len() > 0 {
+        let kind = first_break_kind(src, 0, tokens[0].lo)
+        if kind == 2 {
+            return "\r\n"
+        }
+        if kind == 1 {
+            return "\n"
+        }
+    }
+    let i: u64 = 0
+    while i + 1u64 < tokens.len() {
+        let kind = first_break_kind(src, tokens[i].hi, tokens[i + 1].lo)
+        if kind == 2 {
+            return "\r\n"
+        }
+        if kind == 1 {
+            return "\n"
+        }
+        i = i + 1
+    }
+    "\n"
+}
+
+/// End offset of a token's emitted text: comments and shebangs drop trailing
+/// spaces/tabs; every other token is preserved byte-for-byte.
+priv fn content_end(src: str, tok: Token) -> u64 {
+    if tok.kind is .Comment || tok.kind is .Shebang {
+        let bytes: [u8] = src
+        let end = tok.hi
+        while end > tok.lo && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t') {
+            end = end - 1
+        }
+        end
+    } else {
+        tok.hi
+    }
+}

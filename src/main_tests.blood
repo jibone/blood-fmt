@@ -1,0 +1,48 @@
+namespace blood_fmt
+
+test "run --help prints usage to stdout and exits 0" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--help")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == help_text()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "run --version prints version line and exits 0" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--version")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.1.0\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "run unknown option prints diagnostic to stderr and exits 2" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--bogus")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: unknown option '--bogus'\n${synopsis()}\n"
+    }
+}
+
+test "run help wins over unknown option" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--bogus")
+        std.sys.Env.Test.push_arg("--help")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == help_text()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "run --check --stdin is a usage error" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--check")
+        std.sys.Env.Test.push_arg("--stdin")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: --check cannot be combined with --stdin\n${synopsis()}\n"
+    }
+}

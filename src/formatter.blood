@@ -1,0 +1,81 @@
+/// Formatting pipeline and post-format re-lex verification.
+///
+/// Milestone 3 implements the trivia/renderer pipeline (§4). Delimiter
+/// validation and indentation arrive in Milestone 4, horizontal spacing and
+/// re-lex verification in Milestone 5.
+namespace blood_fmt
+
+/// A formatting failure: either a source-located lex/layout error or an
+/// internal verification failure (reserved for Milestone 5).
+pub enum FormatError {
+    Source { at: u64, message: str },
+    Internal { detail: str },
+}
+
+/// Format `src` purely in memory. No filesystem, argv, or environment access.
+pub fn format_source(src: str) -> Result<str, FormatError> {
+    let tokens = try {
+        lex(src)?
+    } catch {
+        LexError { at, message } => return .Err(.Source { at: at, message: message }),
+    }
+    .Ok(render(src, tokens))
+}
+
+/// Render tokens and their inter-token trivia into formatted source.
+priv fn render(src: str, tokens: [Token]) -> str {
+    let out = ""
+    if tokens.len() > 0 && tokens[0].kind is .Bom {
+        out.push(src[tokens[0].lo..tokens[0].hi])
+    }
+
+    let has_content = false
+    for tok in tokens {
+        if is_content_token(tok.kind) {
+            has_content = true
+        }
+    }
+    if !has_content {
+        return out
+    }
+
+    let newline = line_ending(src, tokens)
+    let first_emitted = false
+    let prev_hi: u64 = 0
+
+    for tok in tokens {
+        if is_content_token(tok.kind) {
+            if !first_emitted {
+                push_token(mut out, src, tok)
+                first_emitted = true
+            } else {
+                let breaks = gap_break_count(src, prev_hi, tok.lo)
+                if breaks == 0 {
+                    // Milestone 3 seam: preserve same-line gaps until spacing.blood.
+                    out.push(src[prev_hi..tok.lo])
+                } else {
+                    let emitted = if breaks > 1 { 2u64 } else { 1u64 }
+                    let i: u64 = 0
+                    while i < emitted {
+                        out.push(newline)
+                        i = i + 1
+                    }
+                    // Milestone 3 seam: preserve original indentation until indent.blood.
+                    let indent_lo = last_break_end(src, prev_hi, tok.lo)
+                    out.push(src[indent_lo..tok.lo])
+                }
+                push_token(mut out, src, tok)
+            }
+            prev_hi = tok.hi
+        }
+    }
+
+    out.push(newline)
+    out
+}
+
+/// Append a token's text, trimming trailing spaces/tabs on comments/shebangs.
+priv fn push_token(mut out: str, src: str, tok: Token) {
+    let end = content_end(src, tok)
+    out.push(src[tok.lo..end])
+}

@@ -1,0 +1,415 @@
+/// Standalone Blood lexer for formatting safety.
+///
+/// Mirrors the lexical boundaries and refusals of `compiler/syntax/parse/lex.blood`
+/// at the pinned reference checkout, with three formatter-specific differences:
+/// `//` comments are emitted as `Comment` tokens (the compiler treats them as
+/// trivia), a leading shebang is emitted as a `Shebang` token, and the leading
+/// UTF-8 BOM is emitted as a `Bom` token. Delimiter balancing is NOT checked here.
+namespace blood_fmt
+
+/// Lex `src` into tokens plus a trailing `Eof`. Whitespace gaps are implicit:
+/// they are the byte ranges between token spans.
+priv fn lex(src: str) -> Vec<Token> fails { LexError } {
+    let bytes: [u8] = src
+    let n: u64 = bytes.len()
+    let out: Vec<Token> = Vec.new()
+    let start: u64 = 0
+
+    if has_utf8_bom(bytes, 0) {
+        out.push(Token { kind: .Bom, lo: 0, hi: 3 })
+        start = 3
+    }
+    if n - start >= 2 && bytes[start] == '#' && bytes[start + 1] == '!' {
+        let hi = find_line_end(bytes, start + 2)
+        out.push(Token { kind: .Shebang, lo: start, hi: hi })
+        start = hi
+    }
+
+    let pos = start
+    let after_minus = false
+    while pos < n {
+        pos = skip_ws(bytes, pos)
+        if pos < n {
+            if pos + 1 < n && bytes[pos] == '/' && bytes[pos + 1] == '/' {
+                let hi = find_line_end(bytes, pos + 2)
+                out.push(Token { kind: .Comment, lo: pos, hi: hi })
+                if pos + 2 < n && bytes[pos + 2] == '/' {
+                    after_minus = false
+                }
+                pos = hi
+            } else {
+                let (kind, hi) = lex_one(src, bytes, pos, after_minus)?
+                out.push(Token { kind: kind, lo: pos, hi: hi })
+                after_minus = kind is .Punct && hi == pos + 1 && bytes[pos] == '-'
+                pos = hi
+            }
+        }
+    }
+
+    out.push(Token { kind: .Eof, lo: n, hi: n })
+    out
+}
+
+priv fn skip_ws(bytes: [u8], pos: u64) -> u64 {
+    let n: u64 = bytes.len()
+    let i = pos
+    while i < n {
+        let b = bytes[i]
+        if b == ' ' || (b >= '\t' && b <= '\r') {
+            i = i + 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+priv fn find_line_end(bytes: [u8], from: u64) -> u64 {
+    let n: u64 = bytes.len()
+    std.bytes.find_byte2(bytes, from, n, 10u8, 13u8)
+}
+
+priv fn lex_one(src: str, bytes: [u8], lo: u64, after_minus: bool) -> (TokenKind, u64) fails { LexError } {
+    let n: u64 = bytes.len()
+    let b = bytes[lo]
+    if b >= 'a' && b <= 'z' {
+        if b == 'r' && lo + 1 < n {
+            let c1 = bytes[lo + 1]
+            if c1 == '"' {
+                return (.String, raw_string_scan_end(bytes, lo)?)
+            } else if c1 == '#' {
+                if lo + 2 < n {
+                    let c2 = bytes[lo + 2]
+                    if (is_ascii_word(c2) && (c2 < '0' || c2 > '9')) || c2 >= 128 {
+                        let hi = ascii_word_end(bytes, lo + 2)?
+                        return (.Word, hi)
+                    }
+                }
+                if raw_string_quote(bytes, lo) != 0 {
+                    return (.String, raw_string_scan_end(bytes, lo)?)
+                }
+            }
+        } else if b == 'b' && lo + 1 < n && bytes[lo + 1] == '"' {
+            return (.String, bytes_scan_end(bytes, lo)?)
+        } else if b == 'c' && lo + 1 < n && bytes[lo + 1] == '"' {
+            return (.String, cstr_scan_end(bytes, lo)?)
+        }
+        let hi = ascii_word_end(bytes, lo + 1)?
+        (.Word, hi)
+    } else if b >= 'A' && b <= 'Z' {
+        let hi = ascii_word_end(bytes, lo + 1)?
+        (.Word, hi)
+    } else if b == '_' {
+        let hi = ascii_word_end(bytes, lo + 1)?
+        (.Word, hi)
+    } else if b >= '0' && b <= '9' {
+        (.Number, lex_number(src, bytes, lo, after_minus)?)
+    } else if b == '"' {
+        (.String, string_token_end(src, lo, '"')?)
+    } else if b == '\'' {
+        (.Char, string_token_end(src, lo, '\'')?)
+    } else if b >= 128 {
+        fail reject_non_ascii(bytes, lo)
+    } else {
+        match b {
+            '(' | ')' | ',' | '{' | '}' | ';' | '[' | ']' | '+' | '*' => (.Punct, lo + 1),
+            '.' => if lo + 1 < n && bytes[lo + 1] == '.' { lex_mark(bytes, lo, b)? } else { (.Punct, lo + 1) },
+            ':' => if lo + 1 < n && bytes[lo + 1] == ':' { lex_mark(bytes, lo, b)? } else { (.Punct, lo + 1) },
+            '=' => if lo + 1 < n && (bytes[lo + 1] == '=' || bytes[lo + 1] == '>') { lex_mark(bytes, lo, b)? } else { (.Punct, lo + 1) },
+            _ => lex_mark(bytes, lo, b)?,
+        }
+    }
+}
+
+priv fn lex_mark(bytes: [u8], lo: u64, b: u8) -> (TokenKind, u64) fails { LexError } {
+    let n: u64 = bytes.len()
+    let next: u8 = if lo + 1 < n { bytes[lo + 1] } else { 0u8 }
+    match b {
+        '%' => (.Punct, lo + 1),
+        '^' => (.Punct, lo + 1),
+        '~' => (.Punct, lo + 1),
+        '$' => (.Punct, lo + 1),
+        '.' => if next == '.' {
+            if lo + 2 < n && bytes[lo + 2] == '.' { (.Punct, lo + 3) }
+            else { (.Punct, lo + 2) }
+        } else { (.Punct, lo + 1) },
+        ':' => if next == ':' && !(lo + 2 < n && bytes[lo + 2] == '<') {
+            fail lex_error(lo, "expected canonical dot path separator")
+        } else { (.Punct, lo + 1) },
+        '=' => if next == '=' { (.Punct, lo + 2) }
+            else if next == '>' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '-' => if next == '>' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '<' => if next == '=' { (.Punct, lo + 2) }
+            else if next == '<' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '>' => if next == '=' { (.Punct, lo + 2) }
+            else if next == '>' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '&' => if next == '&' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '|' => if next == '|' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '!' => if next == '=' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '?' => if next == '?' { (.Punct, lo + 2) }
+            else { (.Punct, lo + 1) },
+        '/' => if next == '*' {
+            fail lex_error(lo, "Blood has no `/*` block comments; write each line as a `//` comment")
+        } else { (.Punct, lo + 1) },
+        '#' => if next == '[' {
+            fail lex_error(lo, "Blood uses `@...` attributes, not `#[...]`")
+        } else {
+            fail lex_error(lo, "`#` starts no Blood token; attributes are written `@name(k: v)`")
+        },
+        '@' => if next == '#' {
+            let end = lo + 2
+            while end < n {
+                let c = bytes[end]
+                if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+                    break
+                }
+                end = end + 1
+            }
+            if end == lo + 2 {
+                fail lex_error(lo, "expected hash digits after `@#`")
+            }
+            (.Pin, end)
+        } else { (.Punct, lo + 1) },
+        _ => fail lex_error(lo, "unrecognized or unsupported token"),
+    }
+}
+
+// --- numbers -------------------------------------------------------------
+
+priv fn magnitude_step(n: u64, d: u64, radix: u64, at: u64, msg: str) -> u64 fails { LexError } {
+    if n > (std.u64.MAX - d) / radix {
+        fail lex_error(at, msg)
+    }
+    n * radix + d
+}
+
+/// Like the reference `reject_suffix_bom`: scan a suffix region for a BOM and
+/// report that span first, otherwise fail at `at` with `msg`.
+priv fn suffix_error(bytes: [u8], lo: u64, hi: u64, at: u64, msg: str) -> LexError {
+    let end: u64 = if hi < bytes.len() { hi } else { bytes.len() }
+    let i = lo
+    while i <= end && end - i >= 3 {
+        if has_utf8_bom(bytes, i) {
+            return reject_non_ascii(bytes, i)
+        }
+        i = i + 1
+    }
+    lex_error(at, msg)
+}
+
+priv fn is_float_suffix(bytes: [u8], lo: u64, hi: u64) -> bool {
+    if hi - lo != 3 {
+        return false
+    }
+    std.bytes.eq(bytes[lo..hi], b"f32") || std.bytes.eq(bytes[lo..hi], b"f64")
+}
+
+/// Largest magnitude an integer suffix holds; `None` for unknown or float suffixes.
+priv fn suffix_limit(bytes: [u8], lo: u64, hi: u64, negative: bool) -> Option<u64> {
+    let n = hi - lo
+    if n == 2 {
+        if std.bytes.eq(bytes[lo..hi], b"u8") {
+            if negative { return .None }
+            return .Some(255u64)
+        }
+        if std.bytes.eq(bytes[lo..hi], b"i8") {
+            if negative { return .Some(128u64) } else { return .Some(127u64) }
+        }
+        return .None
+    }
+    if n == 3 {
+        if std.bytes.eq(bytes[lo..hi], b"u16") {
+            if negative { return .None }
+            return .Some(65535u64)
+        }
+        if std.bytes.eq(bytes[lo..hi], b"u32") {
+            if negative { return .None }
+            return .Some(4294967295u64)
+        }
+        if std.bytes.eq(bytes[lo..hi], b"u64") {
+            if negative { return .None }
+            return .Some(std.u64.MAX)
+        }
+        if std.bytes.eq(bytes[lo..hi], b"i16") {
+            if negative { return .Some(32768u64) } else { return .Some(32767u64) }
+        }
+        if std.bytes.eq(bytes[lo..hi], b"i32") {
+            if negative { return .Some(2147483648u64) } else { return .Some(2147483647u64) }
+        }
+        if std.bytes.eq(bytes[lo..hi], b"i64") {
+            if negative { return .Some(9223372036854775808u64) } else { return .Some(9223372036854775807u64) }
+        }
+    }
+    .None
+}
+
+priv fn lex_suffix_limit(src: str, bytes: [u8], lo: u64, split: u64, hi: u64, after_minus: bool) -> u64 fails { LexError } {
+    if split == hi {
+        return std.u64.MAX
+    }
+    if !std.text.is_char_boundary(src, split) || !std.text.is_char_boundary(src, hi) {
+        fail lex_error(split, "invalid UTF-8 byte sequence")
+    }
+    let positive: u64 = match suffix_limit(bytes, split, hi, false) {
+        .Some(limit) => limit,
+        .None => fail suffix_error(bytes, split, hi, lo, "expected decimal integer with optional integer suffix"),
+    }
+    let negative: u64 = if after_minus { suffix_limit(bytes, split, hi, true) ?? positive } else { positive }
+    if negative > positive { negative } else { positive }
+}
+
+priv fn lex_integer_digits(bytes: [u8], lo: u64, split: u64, limit: u64) -> () fails { LexError } {
+    let n: u64 = 0
+    let i = lo
+    while i < split {
+        let b = bytes[i]
+        if b != '_' {
+            n = magnitude_step(n, (b - '0').to_u64(), 10u64, lo, "decimal magnitude out of range")?
+        }
+        i = i + 1
+    }
+    if n > limit {
+        fail lex_error(lo, "integer magnitude exceeds suffix range")
+    }
+}
+
+priv fn radix_digits_error(radix: u8) -> str {
+    if radix == 16u8 { "expected hex digits" }
+    else if radix == 8u8 { "expected octal digits" }
+    else { "expected binary digits" }
+}
+
+priv fn radix_underscore_error(radix: u8) -> str {
+    if radix == 16u8 { "expected hex digit after underscore" }
+    else if radix == 8u8 { "expected octal digit after underscore" }
+    else { "expected binary digit after underscore" }
+}
+
+priv fn lex_radix(src: str, bytes: [u8], lo: u64, hi: u64, radix: u8, after_minus: bool) -> () fails { LexError } {
+    let start = lo + 2
+    let split = start
+    while split < hi {
+        let b = bytes[split]
+        if !(digit_value(b) < radix || (b == '_' && split > start)) {
+            break
+        }
+        split = split + 1
+    }
+    if split == start {
+        fail suffix_error(bytes, split, hi, lo, radix_digits_error(radix))
+    }
+    let limit = lex_suffix_limit(src, bytes, lo, split, hi, after_minus)?
+    if bytes[split - 1] == '_' {
+        fail lex_error(split - 1, radix_underscore_error(radix))
+    }
+    let n: u64 = 0
+    let base = radix.to_u64()
+    let i = start
+    while i < split {
+        let b = bytes[i]
+        if b != '_' {
+            n = magnitude_step(n, digit_value(b).to_u64(), base, lo, "integer magnitude exceeds suffix range")?
+        }
+        i = i + 1
+    }
+    if n > limit {
+        fail lex_error(lo, "integer magnitude exceeds suffix range")
+    }
+}
+
+priv fn lex_decimal_end(bytes: [u8], lo: u64) -> u64 {
+    let n: u64 = bytes.len()
+    let i = lo
+    while i < n {
+        let b = bytes[i]
+        if (b < '0' || b > '9') && b != '_' {
+            break
+        }
+        i = i + 1
+    }
+    i
+}
+
+priv fn lex_fraction(bytes: [u8], lo: u64, point_end: u64) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    if point_end < n && (bytes[point_end] == 'e' || bytes[point_end] == 'E') {
+        if bytes[point_end - 1] == '_' {
+            fail lex_error(point_end - 1, "expected a digit after underscore")
+        }
+        let start = point_end + 1
+        let digits = if start < n && (bytes[start] == '+' || bytes[start] == '-') { start + 1 } else { start }
+        if digits < n && bytes[digits] == '_' {
+            fail lex_error(digits, "expected exponent digits")
+        }
+        if !(digits < n && bytes[digits] >= '0' && bytes[digits] <= '9') {
+            if has_utf8_bom(bytes, digits) {
+                fail reject_non_ascii(bytes, digits)
+            }
+            fail lex_error(lo, "expected exponent digits")
+        }
+        lex_decimal_end(bytes, digits + 1)
+    } else {
+        point_end
+    }
+}
+
+priv fn after_member_dot(bytes: [u8], lo: u64) -> bool {
+    lo > 0 && bytes[lo - 1] == '.' && !(lo > 1 && bytes[lo - 2] == '.')
+}
+
+priv fn lex_number(src: str, bytes: [u8], lo: u64, after_minus: bool) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    if lo + 1 < n && bytes[lo] == '0' {
+        let radix = integer_radix(bytes[lo + 1])
+        if radix != 0 {
+            let hi = word_end(bytes, lo + 2)
+            lex_radix(src, bytes, lo, hi, radix, after_minus)?
+            return hi
+        }
+    }
+    lex_decimal(src, bytes, lo, after_minus)?
+}
+
+priv fn lex_decimal(src: str, bytes: [u8], lo: u64, after_minus: bool) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    if lo >= n || bytes[lo] < '0' || bytes[lo] > '9' {
+        fail lex_error(lo, "expected decimal integer")
+    }
+    let integral = lex_decimal_end(bytes, lo)
+    let point_end = if integral + 1 < n && bytes[integral] == '.' && bytes[integral + 1] >= '0' && bytes[integral + 1] <= '9' && !after_member_dot(bytes, lo) {
+        lex_decimal_end(bytes, integral + 1)
+    } else {
+        integral
+    }
+    if point_end > integral && bytes[integral - 1] == '_' {
+        fail lex_error(integral - 1, "expected a digit after underscore")
+    }
+    let split = lex_fraction(bytes, lo, point_end)?
+    let hi = if split < n && is_word_byte(bytes[split]) { word_end(bytes, split + 1) } else { split }
+    if split == hi {
+        if bytes[split - 1] == '_' {
+            fail lex_error(split - 1, "expected a digit after underscore")
+        }
+        if split == integral && split - lo > 19 {
+            lex_integer_digits(bytes, lo, split, std.u64.MAX)?
+        }
+        return hi
+    }
+    if !is_float_suffix(bytes, split, hi) {
+        if split != integral {
+            fail suffix_error(bytes, split, hi, split, "expected `f32` or `f64` after a floating literal")
+        }
+        if bytes[split - 1] == '_' {
+            fail suffix_error(bytes, split, hi, split - 1, "expected a digit after underscore")
+        }
+        lex_integer_digits(bytes, lo, split, lex_suffix_limit(src, bytes, lo, split, hi, after_minus)?)?
+    }
+    hi
+}

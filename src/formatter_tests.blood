@@ -1,0 +1,140 @@
+namespace blood_fmt
+
+fn fmt(src: str) -> str fails { FormatError } {
+    format_source(src)?
+}
+
+fn assert_fmt(src: str, want: str) fails { FormatError } {
+    let got = fmt(src)?
+    assert got == want
+}
+
+fn format_error_at(src: str) -> u64 {
+    try {
+        let _ = format_source(src)?
+        999999u64
+    } catch {
+        FormatError.Source { at, .. } => at,
+        FormatError.Internal { .. } => 888888u64,
+    }
+}
+
+fn format_error_message(src: str) -> str {
+    try {
+        let _ = format_source(src)?
+        ""
+    } catch {
+        FormatError.Source { message, .. } => message.clone(),
+        FormatError.Internal { detail } => detail.clone(),
+    }
+}
+
+fn assert_preserves(src: str) fails { FormatError, LexError } {
+    let out = fmt(src)?
+    let before = lex(src)?
+    let after = lex(out)?
+    assert before.len() == after.len()
+    for i in 0..before.len() {
+        assert before[i].kind == after[i].kind
+        assert src[before[i].lo..content_end(src, before[i])] == out[after[i].lo..content_end(out, after[i])]
+    }
+}
+
+fn assert_idempotent(src: str) fails { FormatError } {
+    let once = fmt(src)?
+    let twice = fmt(once)?
+    assert once == twice
+}
+
+test "formatter handles empty, whitespace-only, and BOM-only inputs" {
+    assert_fmt("", "")?
+    assert_fmt(" \t\n\r\n", "")?
+    let bom = std.text.from_scalar(0xFEFFu32)
+    assert_fmt(bom, bom)?
+    assert_fmt("${bom}  \n\t", bom)?
+}
+
+test "formatter normalizes BOM placement and preserves shebangs and comments after it" {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    assert_fmt("${bom}fn main() {}\n", "${bom}fn main() {}\n")?
+    assert_fmt("${bom}\n\nfn main() {}", "${bom}fn main() {}\n")?
+    assert_fmt("${bom}// note\n", "${bom}// note\n")?
+    assert_fmt("${bom}#!/usr/bin/env blood\nfn main() {}\n", "${bom}#!/usr/bin/env blood\nfn main() {}\n")?
+}
+
+test "formatter chooses and normalizes line endings consistently" {
+    assert_fmt("a\n\n\nb\n", "a\n\nb\n")?
+    assert_fmt("fn a() {}\r\n\r\n\r\nfn b() {}\r\n", "fn a() {}\r\n\r\nfn b() {}\r\n")?
+    assert_fmt("a\rb\r", "a\nb\n")?
+    assert_fmt("a\r\nb\nc", "a\r\nb\r\nc\r\n")?
+    assert_fmt("a\nb\r\nc", "a\nb\nc\n")?
+    assert_fmt("fn main() {}\r\n", "fn main() {}\r\n")?
+    assert_fmt("fn main() {}", "fn main() {}\n")?
+    assert_fmt("\r\n\r\nfn main() {}", "fn main() {}\r\n")?
+    assert_fmt("\nfn a() {}\r\n", "fn a() {}\n")?
+}
+
+test "formatter strips leading, trailing, and excess blank lines" {
+    assert_fmt("\n  \n\tfn main() {}\n", "fn main() {}\n")?
+    assert_fmt("a\n   \t\nb\n", "a\n\nb\n")?
+    assert_fmt("a\n\nb\n", "a\n\nb\n")?
+    assert_fmt("a\n\n\n\nb\n", "a\n\nb\n")?
+    assert_fmt("a\n\n\n", "a\n")?
+}
+
+test "formatter preserves comments and trims trailing comment whitespace" {
+    assert_fmt("// hello", "// hello\n")?
+    assert_fmt("// hello   \t", "// hello\n")?
+    assert_fmt("/// doc\n//// more  \n// plain\n", "/// doc\n//// more\n// plain\n")?
+    assert_fmt("\n\n// a  \n\n\n// b\n\n\n", "// a\n\n// b\n")?
+    assert_fmt("let x = 1 // note   \n", "let x = 1 // note\n")?
+    assert_fmt("fn f() {\n    // why\n    x()\n}\n", "fn f() {\n    // why\n    x()\n}\n")?
+    assert_fmt("x()\n// note\ny()\n", "x()\n// note\ny()\n")?
+}
+
+test "formatter preserves shebangs, trims trailing shebang whitespace, and ends with one newline" {
+    assert_fmt("#!/usr/bin/env blood", "#!/usr/bin/env blood\n")?
+    assert_fmt("#!/usr/bin/env blood  \t\nfn main() {}\n", "#!/usr/bin/env blood\nfn main() {}\n")?
+    assert_fmt("#!/bin/blood\n\n", "#!/bin/blood\n")?
+    assert_fmt("#!/bin/blood\n\nfn main() {}\n", "#!/bin/blood\n\nfn main() {}\n")?
+}
+
+test "formatter copies multiline token contents byte-for-byte" {
+    let block = "\"\"\"\r\nHello   \r\n\r\n  world\t\r\n\"\"\""
+    assert_fmt(block, "${block}\n")?
+
+    let in_code = "let s = \"\"\"\nhi  \n\"\"\"   \nlet t = 1\n"
+    let want = "let s = \"\"\"\nhi  \n\"\"\"\nlet t = 1\n"
+    assert_fmt(in_code, want)?
+}
+
+test "renderer preserves same-line gaps and indentation until milestones 4 and 5" {
+    assert_fmt("a  +  b\tc", "a  +  b\tc\n")?
+    assert_fmt("  fn main ()  {}\n", "fn main ()  {}\n")?
+    assert_fmt("fn f() {\n\tx()\n}\n", "fn f() {\n\tx()\n}\n")?
+}
+
+test "formatter surfaces lexer failures with their source offset" {
+    assert format_error_at("a /* note */") == 2
+    assert format_error_message("a /* note */").contains("block comments")
+}
+
+test "formatter is idempotent and preserves tokens and comments" {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    let samples: Vec<str> = [
+        "",
+        "  \n\t\n",
+        "fn main() {}\n",
+        "a\r\n\r\nb\r\n",
+        "// note   \n\n/// doc\n",
+        "#!/usr/bin/env blood  \nfn main() {}\n",
+        "let s = \"\"\"\nhi  \n\"\"\"   \nlet t = 1\n",
+        "${bom}// note\n",
+        "x()\n// note\ny()\n",
+        "a\rb\r",
+    ]
+    for src in samples {
+        assert_idempotent(src)?
+        assert_preserves(src)?
+    }
+}

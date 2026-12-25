@@ -1,0 +1,8 @@
+/// Diagnostic formatting helpers for `blood-fmt`.
+namespace blood_fmt
+
+/// Format a usage error: one `blood-fmt:` line followed by the synopsis.
+/// The result has no trailing newline; callers print it with `eprintln`.
+pub fn usage_error(message: str) -> str {
+    "blood-fmt: $message\n${synopsis()}"
+}

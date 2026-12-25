@@ -1,0 +1,4 @@
+/// Delimiter stack, line indentation, and continuation logic.
+///
+/// Implemented in Milestone 4 (see `blood-fmt-mvp.md` §5).
+namespace blood_fmt

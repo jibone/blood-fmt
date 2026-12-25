@@ -1,0 +1,35 @@
+/// Entry point and top-level CLI dispatch for `blood-fmt`.
+namespace blood_fmt
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    run()
+}
+
+/// Parse arguments, dispatch the selected mode, and return the exit status.
+pub fn run() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let invocation = parse_args(std.os.args())
+    match invocation {
+        .Help => write_stdout(help_text()),
+        .Version => write_stdout("${version_line()}\n"),
+        .Usage { message } => {
+            std.sys.Stdio.eprintln(usage_error(message))
+            2
+        },
+        .Stdin => not_implemented("stdin mode"),
+        .Format { .. } => not_implemented("path mode"),
+    }
+}
+
+fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 2,
+    }
+}
+
+fn not_implemented(mode: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("blood-fmt: $mode is not implemented yet")
+    2
+}

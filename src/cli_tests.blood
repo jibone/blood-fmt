@@ -1,0 +1,123 @@
+namespace blood_fmt
+
+test "parse_args parses --help" {
+    assert parse_args(["--help"]) is .Help
+}
+
+test "parse_args parses -h" {
+    assert parse_args(["-h"]) is .Help
+}
+
+test "parse_args help wins over unknown options" {
+    assert parse_args(["--bogus", "--help"]) is .Help
+}
+
+test "parse_args parses --version" {
+    assert parse_args(["--version"]) is .Version
+}
+
+test "parse_args help wins over version" {
+    assert parse_args(["--version", "-h"]) is .Help
+}
+
+test "parse_args version wins over unknown options" {
+    assert parse_args(["-V", "--bogus"]) is .Version
+}
+
+test "parse_args stops option scanning at --" {
+    match parse_args(["--", "--help"]) {
+        .Format { check, paths } => {
+            assert !check
+            assert paths.len() == 1
+            assert paths[0] == "--help"
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args reports unknown options" {
+    match parse_args(["--bogus"]) {
+        .Usage { message } => assert message == "unknown option '--bogus'",
+        _ => assert false,
+    }
+}
+
+test "parse_args reports unknown short options" {
+    match parse_args(["-x"]) {
+        .Usage { message } => assert message == "unknown option '-x'",
+        _ => assert false,
+    }
+}
+
+test "parse_args rejects --stdin with --check" {
+    match parse_args(["--stdin", "--check"]) {
+        .Usage { message } => assert message == "--check cannot be combined with --stdin",
+        _ => assert false,
+    }
+}
+
+test "parse_args rejects --stdin with a path" {
+    match parse_args(["--stdin", "a.blood"]) {
+        .Usage { message } => assert message == "--stdin does not accept path arguments",
+        _ => assert false,
+    }
+}
+
+test "parse_args rejects --stdin with a path after --" {
+    match parse_args(["--stdin", "--", "a.blood"]) {
+        .Usage { message } => assert message == "--stdin does not accept path arguments",
+        _ => assert false,
+    }
+}
+
+test "parse_args parses --stdin" {
+    assert parse_args(["--stdin"]) is .Stdin
+}
+
+test "parse_args defaults to path mode with no paths" {
+    match parse_args([]) {
+        .Format { check, paths } => {
+            assert !check
+            assert paths.is_empty()
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args parses --check with explicit paths and --" {
+    match parse_args(["--check", "a.blood", "--", "-b.blood"]) {
+        .Format { check, paths } => {
+            assert check
+            assert paths.len() == 2
+            assert paths[0] == "a.blood"
+            assert paths[1] == "-b.blood"
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args treats a lone dash as a path" {
+    match parse_args(["-"]) {
+        .Format { check, paths } => {
+            assert !check
+            assert paths.len() == 1
+            assert paths[0] == "-"
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args accepts options after paths" {
+    match parse_args(["a.blood", "--check"]) {
+        .Format { check, paths } => {
+            assert check
+            assert paths.len() == 1
+            assert paths[0] == "a.blood"
+        },
+        _ => assert false,
+    }
+}
+
+test "usage_error includes synopsis" {
+    assert usage_error("unknown option '--x'") == "blood-fmt: unknown option '--x'\n${synopsis()}"
+}

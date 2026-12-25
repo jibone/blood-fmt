@@ -1,0 +1,4 @@
+/// Pure horizontal spacing decisions (`space_between`).
+///
+/// Implemented in Milestone 5 (see `blood-fmt-mvp.md` §6).
+namespace blood_fmt
