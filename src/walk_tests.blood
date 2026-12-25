@@ -1,0 +1,178 @@
+namespace blood_fmt
+
+priv fn walk_write_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn walk_paths_of(outcome: WalkOutcome) -> Vec<str> {
+    let out: Vec<str> = []
+    for file in outcome.files {
+        out.push(file.path.clone())
+    }
+    out
+}
+
+priv fn walk_assert_paths(actual: [str], want: [str]) {
+    assert actual.len() == want.len()
+    for i in 0..actual.len() {
+        assert actual[i] == want[i]
+    }
+}
+
+test "walk_paths walks sorted entries depth-first and skips excluded directories" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/.git")?
+        std.sys.Fs.make_dir_all("/r/.hg")?
+        std.sys.Fs.make_dir_all("/r/.svn")?
+        std.sys.Fs.make_dir_all("/r/.blood")?
+        std.sys.Fs.make_dir_all("/r/target")?
+        std.sys.Fs.make_dir_all("/r/node_modules")?
+        std.sys.Fs.make_dir_all("/r/a")?
+
+        walk_write_file("/r/.git/hidden.blood", "")?
+        walk_write_file("/r/.hg/hidden.blood", "")?
+        walk_write_file("/r/.svn/hidden.blood", "")?
+        walk_write_file("/r/.blood/hidden.blood", "")?
+        walk_write_file("/r/target/hidden.blood", "")?
+        walk_write_file("/r/node_modules/hidden.blood", "")?
+        walk_write_file("/r/a/x.blood", "")?
+        walk_write_file("/r/a/y.blood", "")?
+        walk_write_file("/r/a/notes.txt", "")?
+        walk_write_file("/r/b.blood", "")?
+        walk_write_file("/r/z.blood", "")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(outcome), [
+            "/r/a/x.blood",
+            "/r/a/y.blood",
+            "/r/b.blood",
+            "/r/z.blood",
+        ])
+    }
+}
+
+test "walk_paths processes explicit files first, accepts any extension, and deduplicates" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/sub")?
+        walk_write_file("/r/a.blood", "")?
+        walk_write_file("/r/b.blood", "")?
+        walk_write_file("/r/notes.txt", "")?
+        walk_write_file("/r/sub/c.blood", "")?
+
+        let outcome = walk_paths(["/r", "/r/b.blood", "/r/notes.txt", "/r/a.blood"])
+        assert outcome.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(outcome), [
+            "/r/b.blood",
+            "/r/notes.txt",
+            "/r/a.blood",
+            "/r/sub/c.blood",
+        ])
+    }
+}
+
+test "walk_paths deduplicates by resolved path and keeps the first display path" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r")?
+        walk_write_file("/r/a.blood", "")?
+        std.sys.Fs.symlink("/r/a.blood", "/r/link.blood")?
+
+        let repeated = walk_paths(["/r/a.blood", "/r/a.blood", "/r/./a.blood"])
+        walk_assert_paths(walk_paths_of(repeated), ["/r/a.blood"])
+
+        let via_link = walk_paths(["/r/a.blood", "/r/link.blood"])
+        walk_assert_paths(walk_paths_of(via_link), ["/r/a.blood"])
+
+        let link_first = walk_paths(["/r/link.blood", "/r/a.blood"])
+        walk_assert_paths(walk_paths_of(link_first), ["/r/link.blood"])
+    }
+    provide { std.sys.MemFs } {
+        walk_write_file("a.blood", "")?
+        let relative = walk_paths(["a.blood", "./a.blood"])
+        walk_assert_paths(walk_paths_of(relative), ["a.blood"])
+    }
+}
+
+test "walk_paths does not follow nested symlinked directories but scans an explicit symlink root" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/adir")?
+        std.sys.Fs.make_dir_all("/r/atarget")?
+        walk_write_file("/r/adir/x.blood", "")?
+        walk_write_file("/r/atarget/y.blood", "")?
+        std.sys.Fs.symlink("/r/atarget", "/r/blink")?
+        std.sys.Fs.symlink("/r/adir", "/r/atarget/clink")?
+
+        let walked = walk_paths(["/r"])
+        assert walked.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(walked), [
+            "/r/adir/x.blood",
+            "/r/atarget/y.blood",
+        ])
+
+        let explicit = walk_paths(["/r/blink"])
+        assert explicit.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(explicit), ["/r/blink/y.blood"])
+    }
+}
+
+test "walk_paths includes .blood symlinks to files and reports broken or non-file .blood symlinks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/dir")?
+        walk_write_file("/r/dir/inside.blood", "")?
+        walk_write_file("/r/real.blood", "")?
+        std.sys.Fs.symlink("/r/real.blood", "/r/link.blood")?
+        std.sys.Fs.symlink("/r/missing.blood", "/r/broken.blood")?
+        std.sys.Fs.symlink("/r/dir", "/r/dirlink.blood")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 2
+        assert outcome.diagnostics[0].path == "/r/broken.blood"
+        assert outcome.diagnostics[0].message == "No such file or directory"
+        assert outcome.diagnostics[1].path == "/r/dirlink.blood"
+        assert outcome.diagnostics[1].message == "not a regular file"
+        walk_assert_paths(walk_paths_of(outcome), [
+            "/r/dir/inside.blood",
+            "/r/link.blood",
+        ])
+    }
+}
+
+test "walk_paths reports missing paths and broken symlinks without stopping" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r")?
+        walk_write_file("/r/good.blood", "")?
+        std.sys.Fs.symlink("/r/nope", "/r/broken")?
+
+        let outcome = walk_paths(["/r/missing", "/r/broken", "/r/good.blood"])
+        assert outcome.diagnostics.len() == 2
+        assert outcome.diagnostics[0].path == "/r/missing"
+        assert outcome.diagnostics[0].message == "No such file or directory"
+        assert outcome.diagnostics[1].path == "/r/broken"
+        assert outcome.diagnostics[1].message == "No such file or directory"
+        walk_assert_paths(walk_paths_of(outcome), ["/r/good.blood"])
+    }
+}
+
+test "walk_paths deduplicates by file identity on disk and keeps the first display path" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let dir = std.r#test.TempDir.with_prefix("blood-fmt-walk")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = std.r#test.TempDir.path(dir)
+        let a = std.r#test.TempDir.join(dir, "a.blood")?
+        let link = std.r#test.TempDir.join(dir, "link.blood")?
+        walk_write_file(a, "fn a() {}\n")?
+        std.sys.Fs.symlink(a, link)?
+
+        let direct = walk_paths([a.clone(), link.clone()])
+        assert direct.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(direct), [a.clone()])
+
+        let link_first = walk_paths([link.clone(), a.clone()])
+        walk_assert_paths(walk_paths_of(link_first), [link.clone()])
+
+        let walked = walk_paths([root])
+        assert walked.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(walked), [a.clone()])
+        assert std.sys.Fs.stat(link)?.kind is std.sys.FileKind.Symlink
+    }
+}

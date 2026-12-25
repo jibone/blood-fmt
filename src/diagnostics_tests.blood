@@ -1,0 +1,61 @@
+namespace blood_fmt
+
+test "source_position computes 1-based lines and Unicode-scalar columns" {
+    let start = source_position("abc", 0)
+    assert start.line == 1 && start.column == 1
+
+    let end = source_position("abc", 3)
+    assert end.line == 1 && end.column == 4
+
+    let lf = source_position("a\nb", 2)
+    assert lf.line == 2 && lf.column == 1
+
+    let crlf = source_position("a\r\nb", 3)
+    assert crlf.line == 2 && crlf.column == 1
+
+    let cr = source_position("a\rb", 2)
+    assert cr.line == 2 && cr.column == 1
+
+    let e = std.text.from_scalar(0xE9u32)
+    let unicode = "${e} x"
+    let after_scalar = source_position(unicode, 2)
+    assert after_scalar.line == 1 && after_scalar.column == 2
+    let after_space = source_position(unicode, 3)
+    assert after_space.line == 1 && after_space.column == 3
+
+    let clamped = source_position(unicode, 99)
+    assert clamped.line == 1 && clamped.column == 4
+
+    let trailing_break = source_position("a\n", 2)
+    assert trailing_break.line == 2 && trailing_break.column == 1
+}
+
+test "diagnostic formatters match the documented shapes" {
+    assert format_located("src/a.blood", 3, 4, "bad token")
+        == "blood-fmt: src/a.blood:3:4: bad token"
+    assert format_diagnostic("a.blood", "Permission denied")
+        == "blood-fmt: a.blood: Permission denied"
+    assert format_internal("a.blood", "token 1 changed text after formatting")
+        == "blood-fmt: a.blood: internal formatting error: token 1 changed text after formatting"
+    assert format_invalid_utf8("<stdin>") == "blood-fmt: <stdin>: invalid UTF-8"
+    assert format_io_diagnostic("a.blood", std.sys.IoKind.NotFound)
+        == "blood-fmt: a.blood: No such file or directory"
+    assert format_io_diagnostic("a.blood", std.sys.IoKind.Denied)
+        == "blood-fmt: a.blood: Permission denied"
+}
+
+test "format_format_error renders located source errors and internal errors" {
+    let source = FormatError.Source { at: 4u64, message: "unexpected token" }
+    assert format_format_error("a.blood", "ab\ncd", source)
+        == "blood-fmt: a.blood:2:2: unexpected token"
+
+    let internal = FormatError.Internal { detail: "token 2 changed text after formatting" }
+    assert format_format_error("a.blood", "", internal)
+        == "blood-fmt: a.blood: internal formatting error: token 2 changed text after formatting"
+
+    let from_pipeline = match format_source(")\n") {
+        .Err(e) => format_format_error("bad.blood", ")\n", e),
+        .Ok(_) => "",
+    }
+    assert from_pipeline == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`"
+}
