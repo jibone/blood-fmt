@@ -1,0 +1,99 @@
+namespace blood_fmt
+
+priv fn ignored_by(text: str, rel_path: str, is_dir: bool) -> bool {
+    let files: Vec<IgnoreFile> = []
+    files.push(IgnoreFile { base_rel: "", rules: parse_ignore_rules(text) })
+    is_ignored(files.view_of(), rel_path, is_dir)
+}
+
+test "parse_ignore_rules skips comments/blanks and classifies flags" {
+    let rules = parse_ignore_rules(
+        "# comment\r\n\r\n   \n*.input.blood\r\n  !keep.blood  \n/build/\n/foo.txt\nsrc/*.blood\n!\n/\n",
+    )
+    assert rules.len() == 5
+    assert rules[0].pattern == "*.input.blood"
+    assert !rules[0].anchored && !rules[0].dir_only && !rules[0].negated
+    assert rules[1].pattern == "keep.blood"
+    assert rules[1].negated && !rules[1].anchored && !rules[1].dir_only
+    assert rules[2].pattern == "build"
+    assert rules[2].anchored && rules[2].dir_only && !rules[2].negated
+    assert rules[3].pattern == "foo.txt"
+    assert rules[3].anchored && !rules[3].dir_only
+    assert rules[4].pattern == "src/*.blood"
+    assert rules[4].anchored && !rules[4].dir_only
+}
+
+test "unanchored ignore patterns match basenames at any depth case-sensitively" {
+    assert ignored_by("*.input.blood\n", "a.input.blood", false)
+    assert ignored_by("*.input.blood\n", "dir/a.input.blood", false)
+    assert ignored_by("*.input.blood\n", "dir/sub/a.input.blood", false)
+    assert !ignored_by("*.input.blood\n", "a.expected.blood", false)
+    assert !ignored_by("*.input.blood\n", "a.INPUT.blood", false)
+    assert !ignored_by("*.input.blood\n", "a.input.blood.bak", false)
+}
+
+test "anchored patterns and globstar segments" {
+    assert ignored_by("/top.blood\n", "top.blood", false)
+    assert !ignored_by("/top.blood\n", "sub/top.blood", false)
+    assert ignored_by("src/*.blood\n", "src/a.blood", false)
+    assert !ignored_by("src/*.blood\n", "src/sub/a.blood", false)
+    assert !ignored_by("src/*.blood\n", "other/src/a.blood", false)
+    assert ignored_by("**/*.blood\n", "a.blood", false)
+    assert ignored_by("**/*.blood\n", "a/b/c.blood", false)
+    assert ignored_by("a/**/b.blood\n", "a/b.blood", false)
+    assert ignored_by("a/**/b.blood\n", "a/x/y/b.blood", false)
+    assert ignored_by("a/**\n", "a/child.blood", false)
+    assert ignored_by("a/**\n", "a/b/c", true)
+    assert !ignored_by("a/**\n", "a", true)
+}
+
+test "directory-only patterns match directories only" {
+    assert ignored_by("build/\n", "build", true)
+    assert ignored_by("build/\n", "sub/build", true)
+    assert !ignored_by("build/\n", "build", false)
+    assert !ignored_by("build/\n", "build.blood", false)
+    assert ignored_by("src/build/\n", "src/build", true)
+    assert !ignored_by("src/build/\n", "other/src/build", true)
+}
+
+test "negation uses last-match-wins ordering" {
+    assert !ignored_by("*.blood\n!keep.blood\n", "keep.blood", false)
+    assert ignored_by("*.blood\n!keep.blood\n", "drop.blood", false)
+    assert ignored_by("!keep.blood\n*.blood\n", "keep.blood", false)
+    assert !ignored_by("# comment\n", "keep.blood", false)
+}
+
+test "nested ignore files override root-to-leaf with last match winning" {
+    let files: Vec<IgnoreFile> = []
+    files.push(IgnoreFile { base_rel: "", rules: parse_ignore_rules("*.blood\n") })
+    files.push(IgnoreFile { base_rel: "sub", rules: parse_ignore_rules("!keep.blood\n") })
+    assert is_ignored(files.view_of(), "a.blood", false)
+    assert !is_ignored(files.view_of(), "sub/keep.blood", false)
+    assert is_ignored(files.view_of(), "sub/other.blood", false)
+    assert is_ignored(files.view_of(), "sub/deep/other.blood", false)
+    files.push(IgnoreFile { base_rel: "sub/deep", rules: parse_ignore_rules("keep.blood\n") })
+    assert is_ignored(files.view_of(), "sub/deep/keep.blood", false)
+    assert !is_ignored(files.view_of(), "sub/keep.blood", false)
+    assert is_ignored(files.view_of(), "sub/deep/other.blood", false)
+}
+
+test "anchored patterns resolve relative to the ignore file directory" {
+    let files: Vec<IgnoreFile> = []
+    files.push(IgnoreFile {
+            base_rel: "sub",
+            rules: parse_ignore_rules("/top.blood\n*.skip.blood\n"),
+    })
+    assert is_ignored(files.view_of(), "sub/top.blood", false)
+    assert !is_ignored(files.view_of(), "sub/deep/top.blood", false)
+    assert is_ignored(files.view_of(), "sub/deep/x.skip.blood", false)
+    assert !is_ignored(files.view_of(), "other/top.blood", false)
+}
+
+test "segment wildcards match within one segment and other characters are literal" {
+    assert ignored_by("a*b*c.blood\n", "axxbyyc.blood", false)
+    assert ignored_by("*\n", "anything.blood", false)
+    assert ignored_by("a?c.blood\n", "a?c.blood", false)
+    assert !ignored_by("a?c.blood\n", "abc.blood", false)
+    assert ignored_by("???.blood\n", "???.blood", false)
+    assert !ignored_by("???.blood\n", "abc.blood", false)
+}

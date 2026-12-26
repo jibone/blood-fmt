@@ -45,7 +45,7 @@ pub fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             2
         },
         .Stdin => run_stdin(),
-        .Format { check, paths } => run_path_mode(check, paths),
+        .Format { check, no_ignore, paths } => run_path_mode(check, no_ignore, paths),
     }
 }
 
@@ -69,7 +69,7 @@ priv fn raw_args_have_flag(args: [std.bytes.Bytes], flag: str) -> bool {
 
 /// Path mode: collect files, format each independently, report diagnostics,
 /// and return 0 (clean), 1 (`--check` found changes), or 2 (any error).
-priv fn run_path_mode(check: bool, paths: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn run_path_mode(check: bool, no_ignore: bool, paths: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let requested: Vec<str> = []
     if paths.len() == 0 {
         requested.push(".")
@@ -79,7 +79,11 @@ priv fn run_path_mode(check: bool, paths: [str]) -> u8 needs { std.sys.Fs, std.s
         }
     }
 
-    let outcome = walk_paths(requested.view_of())
+    let outcome = if no_ignore {
+        walk_paths_with(requested.view_of(), WalkOptions { use_ignore: false })
+    } else {
+        walk_paths(requested.view_of())
+    }
     let had_error = false
     let had_change = false
     for diag in outcome.diagnostics {

@@ -1,0 +1,202 @@
+/// `.bloodfmtignore` parsing, glob matching, and ignore decisions.
+namespace blood_fmt
+
+/// One parsed `.bloodfmtignore` rule.
+pub struct IgnoreRule {
+    /// Pattern without leading/trailing `/`, or leading `!`.
+    pub pattern: str,
+    /// Whether the pattern is anchored to the ignore file's directory.
+    pub anchored: bool,
+    /// Whether the rule applies only to directories (trailing `/`).
+    pub dir_only: bool,
+    /// Whether the rule re-includes matching paths (leading `!`).
+    pub negated: bool,
+}
+
+/// Rules from one `.bloodfmtignore` file plus the directory it lives in,
+/// relative to the walk root (`""` for the walked root itself).
+pub struct IgnoreFile {
+    pub base_rel: str,
+    pub rules: Vec<IgnoreRule>,
+}
+
+/// Parse `.bloodfmtignore` text into ordered rules.
+///
+/// Lines are trimmed of ASCII whitespace; blank lines and lines starting with
+/// `#` are skipped. A leading `!` negates a rule, a trailing `/` makes it
+/// directory-only, and a leading `/` or an internal `/` anchors it to the
+/// ignore file's directory. `*` matches within one path segment; a `**`
+/// segment matches zero or more path segments (a trailing `/**` matches
+/// contents, not the directory itself). Matching is byte/case-sensitive.
+pub fn parse_ignore_rules(text: str) -> Vec<IgnoreRule> {
+    let rules: Vec<IgnoreRule> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let negated = line.starts_with("!")
+        let body: str = if negated { line[1..].trim() } else { line }
+        if body.is_empty() {
+            continue
+        }
+        let dir_only = body.ends_with("/")
+        let end = body.len()
+        while end > 0u64 && body.byte(end - 1u64) == '/' {
+            end = end - 1u64
+        }
+        if end == 0u64 {
+            continue
+        }
+        let stripped: str = body[..end].trim()
+        let start = 0u64
+        while start < stripped.len() && stripped.byte(start) == '/' {
+            start = start + 1u64
+        }
+        if start == stripped.len() {
+            continue
+        }
+        let pattern: str = stripped[start..stripped.len()].clone()
+        if pattern.is_empty() {
+            continue
+        }
+        let anchored = start > 0u64 || pattern.contains("/")
+        rules.push(IgnoreRule {
+                pattern: pattern,
+                anchored: anchored,
+                dir_only: dir_only,
+                negated: negated,
+        })
+    }
+    rules
+}
+
+/// Whether `rel_path` (relative to the walk root, `/`-separated, no leading
+/// slash) is ignored by the active root-to-leaf ignore files. Last matching
+/// rule wins across all active files.
+pub fn is_ignored(files: [IgnoreFile], rel_path: str, is_dir: bool) -> bool {
+    let ignored = false
+    for file in files {
+        if !file.base_rel.is_empty() && !rel_path.starts_with("${file.base_rel}/") {
+            continue
+        }
+        let rel = relative_to_base(file.base_rel, rel_path)
+        for rule in file.rules {
+            if rule_matches(rule, rel, is_dir) {
+                ignored = !rule.negated
+            }
+        }
+    }
+    ignored
+}
+
+/// `rel_path` relative to the directory `base_rel` of an active ignore file.
+priv fn relative_to_base(base_rel: str, rel_path: str) -> str {
+    if base_rel.is_empty() {
+        return rel_path.clone()
+    }
+    let prefix = "${base_rel}/"
+    rel_path[prefix.len()..rel_path.len()].clone()
+}
+
+/// Whether `rule` matches `rel_path` relative to the rule's directory.
+priv fn rule_matches(rule: IgnoreRule, rel_path: str, is_dir: bool) -> bool {
+    if rule.dir_only && !is_dir {
+        return false
+    }
+    if rule.anchored {
+        return match_path_segments(rule.pattern, rel_path)
+    }
+    let base = basename(rel_path)
+    segment_matches(rule.pattern, base)
+}
+
+/// Last `/`-separated component of `path`.
+priv fn basename(path: str) -> str {
+    let start = 0u64
+    let i = 0u64
+    while i < path.len() {
+        if path.byte(i) == '/' {
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    path[start..path.len()].clone()
+}
+
+/// Match a path against an anchored pattern: `*` stays within one segment and
+/// a whole-segment `**` matches zero or more segments.
+priv fn match_path_segments(pattern: str, rel_path: str) -> bool {
+    let pat: Vec<str> = pattern.split("/")
+    let segs: Vec<str> = rel_path.split("/")
+    let m = pat.len()
+    let n = segs.len()
+    let trailing_globstar = m > 0u64 && pat[m - 1u64] == "**"
+
+    let prev: Vec<bool> = Vec.with_capacity<bool>(m + 1u64)
+    prev.push(true)
+    let j = 1u64
+    while j <= m {
+        let prior = prev[j - 1u64]
+        let is_globstar = pat[j - 1u64] == "**"
+        let empty_match = prior && is_globstar && !(trailing_globstar && j == m)
+        prev.push(empty_match)
+        j = j + 1u64
+    }
+
+    let i = 1u64
+    while i <= n {
+        let cur: Vec<bool> = Vec.with_capacity<bool>(m + 1u64)
+        cur.push(false)
+        let k = 1u64
+        while k <= m {
+            let p: str = pat[k - 1u64].clone()
+            if p == "**" {
+                if trailing_globstar && k == m {
+                    // A trailing `/**` must consume at least one segment.
+                    cur.push(prev[k] || prev[k - 1u64])
+                } else {
+                    cur.push(cur[k - 1u64] || prev[k])
+                }
+            } else {
+                let matched = prev[k - 1u64] && segment_matches(p, segs[i - 1u64])
+                cur.push(matched)
+            }
+            k = k + 1u64
+        }
+        prev = cur
+        i = i + 1u64
+    }
+    prev[m]
+}
+
+/// Match one path segment against a pattern where `*` matches any run of
+/// bytes within the segment.
+priv fn segment_matches(pattern: str, text: str) -> bool {
+    let p: [u8] = pattern
+    let t: [u8] = text
+    let pi = 0u64
+    let ti = 0u64
+    let star: u64 = std.u64.MAX
+    let mark = 0u64
+    while ti < t.len {
+        if pi < p.len && p[pi] == '*' {
+            star = pi
+            mark = ti
+            pi = pi + 1u64
+        } else if pi < p.len && p[pi] == t[ti] {
+            pi = pi + 1u64
+            ti = ti + 1u64
+        } else if star != std.u64.MAX {
+            pi = star + 1u64
+            mark = mark + 1u64
+            ti = mark
+        } else {
+            return false
+        }
+    }
+    while pi < p.len && p[pi] == '*' {
+        pi = pi + 1u64
+    }
+    pi == p.len
+}

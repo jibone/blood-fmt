@@ -133,9 +133,43 @@ blood-fmt --stdin
 | ----------------- | --------------------------------------------------------------------------------------- |
 | `--stdin`         | Read source from stdin and write formatted source to stdout. No path arguments allowed. |
 | `--check`         | Path mode only. Do not write files; print files that would change.                      |
+| `--no-ignore`     | Path mode only. Do not read `.bloodfmtignore` files during directory walks.             |
 | `-h`, `--help`    | Print usage to stdout and exit 0.                                                       |
 | `-V`, `--version` | Print the version to stdout and exit 0.                                                 |
 | `--`              | End of options; remaining arguments are paths.                                          |
+
+### Ignore files
+
+Recursive directory walks read `.bloodfmtignore` files from the walked
+directory and its subdirectories, applying them root-to-leaf. Ignore files
+outside the walked root are not loaded. Explicit file arguments are always
+formatted regardless of ignore rules; explicit directory arguments act as the
+walk root and use ignore files below them. The built-in directory exclusions
+(`.git`, `.hg`, `.svn`, `.blood`, `target`, `node_modules`) still apply.
+
+Pattern subset (case-sensitive, byte-based, last matching rule wins across all
+active ignore files):
+
+- Lines are trimmed of ASCII whitespace; blank lines and lines starting with
+  `#` are comments.
+- `*` matches any run of bytes within one path segment; `**` as a whole path
+  segment matches zero or more path segments (a trailing `/**` matches contents
+  of the directory, not the directory itself). Other characters, including
+  `?`, are literal; there are no character classes.
+- A pattern without `/` matches the basename at any depth. A leading `/` or an
+  internal `/` anchors the pattern to the ignore file's directory.
+- A trailing `/` makes the rule directory-only.
+- A leading `!` negates the rule.
+
+A path inside an excluded parent directory cannot be re-included. An unreadable
+or non-UTF-8 `.bloodfmtignore` produces a diagnostic and is skipped; the walk
+continues with the remaining rules.
+
+The repository's `fixtures/.bloodfmtignore` ignores only `*.input.blood`, so
+`blood-fmt --check .` checks source and canonical expected fixtures without
+rewriting the messy golden inputs.
+
+Use `--no-ignore` to disable `.bloodfmtignore` loading during directory walks.
 
 ### Exit codes
 
