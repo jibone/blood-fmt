@@ -1,0 +1,189 @@
+/// Recursive `.blood` discovery, exclusions, sorting, and dedupe.
+///
+/// Implements Milestone 6 path-mode walking (see `blood-fmt-mvp.md` §3.3).
+namespace blood_fmt
+
+/// A discovered file to process, with the display path used in diagnostics and
+/// `--check` output.
+pub struct WalkedFile {
+    pub path: str,
+}
+
+/// A path or directory error discovered while collecting files.
+pub struct WalkDiagnostic {
+    pub path: str,
+    pub message: str,
+}
+
+/// Files in processing order plus any errors encountered while walking.
+pub struct WalkOutcome {
+    pub files: Vec<WalkedFile>,
+    pub diagnostics: Vec<WalkDiagnostic>,
+}
+
+/// Whether a directory entry name is excluded during directory walks.
+priv fn is_excluded_dir(name: view str) -> bool {
+    name == ".git" || name == ".hg" || name == ".svn" || name == ".blood"
+        || name == "target" || name == "node_modules"
+}
+
+/// Display/access path for a discovered child, normalized lexically.
+priv fn child_path(dir: str, name: str) -> str {
+    std.path.normalize(std.path.join(dir, name))
+}
+
+/// Collect the files named by `paths`: explicit file arguments in argv order
+/// first, then sorted recursive directory walks in argv order. Duplicate files
+/// are de-duplicated by file identity (`FileId` when available, otherwise the
+/// resolved path); the first occurrence supplies the display path.
+pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
+    let files: Vec<WalkedFile> = []
+    let diagnostics: Vec<WalkDiagnostic> = []
+    let seen: Set<str> = Set.new<str>()
+    let dirs: Vec<str> = []
+
+    for raw in paths {
+        let path = raw.clone()
+        let st = try {
+            std.sys.Fs.stat(path)?
+        } catch {
+            std.sys.IoError { kind,.. } => {
+                diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
+                continue
+            },
+        }
+        match st.kind {
+            std.sys.FileKind.File => {
+                record_candidate(path, st, mut files, mut diagnostics, mut seen)
+            },
+            std.sys.FileKind.Dir => dirs.push(path),
+            std.sys.FileKind.Symlink => {
+                let target = try {
+                    std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+                } catch {
+                    std.sys.IoError { kind,.. } => {
+                        diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
+                        continue
+                    },
+                }
+                match target.kind {
+                    std.sys.FileKind.File => {
+                        record_candidate(path, target, mut files, mut diagnostics, mut seen)
+                    },
+                    std.sys.FileKind.Dir => dirs.push(path),
+                    _ => diagnostics.push(WalkDiagnostic {
+                            path: path.clone(),
+                            message: "not a regular file or directory",
+                    }),
+                }
+            },
+            std.sys.FileKind.Other => diagnostics.push(WalkDiagnostic {
+                    path: path.clone(),
+                    message: "not a regular file or directory",
+            }),
+        }
+    }
+
+    for dir in dirs {
+        scan_dir(dir, mut files, mut diagnostics, mut seen)
+    }
+
+    WalkOutcome { files: files, diagnostics: diagnostics }
+}
+
+/// Record a candidate file unless an earlier occurrence already claimed its
+/// identity. A missing `FileId` falls back to the resolved path.
+priv fn record_candidate(
+    path: str,
+    st: std.sys.Stat,
+    mut files: Vec<WalkedFile>,
+    mut diagnostics: Vec<WalkDiagnostic>,
+    mut seen: Set<str>,
+) needs { std.sys.Fs } {
+    let key: str = match st.file_id() {
+        .Some(id) => "i:${id.dev}:${id.low}:${id.high}",
+        .None => {
+            let resolved = try {
+                std.sys.Fs.resolve(path)?
+            } catch {
+                std.sys.IoError { kind,.. } => {
+                    diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
+                    return
+                },
+            }
+            "p:${resolved}"
+        },
+    }
+    if seen.insert(move key) {
+        files.push(WalkedFile { path: path.clone() })
+    }
+}
+
+/// Walk one directory root: entries sorted by name in UTF-8 byte order,
+/// depth-first; `.Dir` entries are descended unless excluded, `.Symlink`
+/// entries are never followed as directories, and `.blood` symlinks to regular
+/// files are included (broken or non-file `.blood` symlinks are diagnostics).
+priv fn scan_dir(
+    dir: str,
+    mut files: Vec<WalkedFile>,
+    mut diagnostics: Vec<WalkDiagnostic>,
+    mut seen: Set<str>,
+) needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { kind,.. } => {
+            diagnostics.push(WalkDiagnostic { path: dir.clone(), message: "$kind" })
+            return
+        },
+    }
+    entries.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) })
+
+    for entry in entries {
+        match entry.kind {
+            std.sys.FileKind.Dir => {
+                if !is_excluded_dir(entry.name) {
+                    scan_dir(child_path(dir, entry.name), mut files, mut diagnostics, mut seen)
+                }
+            },
+            std.sys.FileKind.File => {
+                if entry.name.ends_with(".blood") {
+                    let child = child_path(dir, entry.name)
+                    let st = try {
+                        std.sys.Fs.stat(child)?
+                    } catch {
+                        std.sys.IoError { kind,.. } => {
+                            diagnostics.push(WalkDiagnostic { path: child.clone(), message: "$kind" })
+                            continue
+                        },
+                    }
+                    if st.kind is std.sys.FileKind.File {
+                        record_candidate(child, st, mut files, mut diagnostics, mut seen)
+                    }
+                }
+            },
+            std.sys.FileKind.Symlink => {
+                if entry.name.ends_with(".blood") {
+                    let child = child_path(dir, entry.name)
+                    let target = try {
+                        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(child))?
+                    } catch {
+                        std.sys.IoError { kind,.. } => {
+                            diagnostics.push(WalkDiagnostic { path: child.clone(), message: "$kind" })
+                            continue
+                        },
+                    }
+                    if target.kind is std.sys.FileKind.File {
+                        record_candidate(child, target, mut files, mut diagnostics, mut seen)
+                    } else {
+                        diagnostics.push(WalkDiagnostic {
+                                path: child.clone(),
+                                message: "not a regular file",
+                        })
+                    }
+                }
+            },
+            std.sys.FileKind.Other => {},
+        }
+    }
+}

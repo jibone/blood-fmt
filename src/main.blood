@@ -1,0 +1,196 @@
+/// Entry point and top-level CLI dispatch for `blood-fmt`.
+namespace blood_fmt
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    run()
+}
+
+/// Parse arguments, dispatch the selected mode, and return the exit status.
+pub fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let raw_args = std.os.args_bytes()
+    if raw_args_have_flag(raw_args.view_of(), "--help")
+        || raw_args_have_flag(raw_args.view_of(), "-h")
+    {
+        return write_stdout(help_text())
+    }
+    if raw_args_have_flag(raw_args.view_of(), "--version")
+        || raw_args_have_flag(raw_args.view_of(), "-V")
+    {
+        return write_stdout("${version_line()}\n")
+    }
+
+    let args: Vec<str> = Vec.with_capacity<str>(raw_args.len())
+    let i = 0u64
+    while i < raw_args.len() {
+        let text = try {
+            std.bytes.to_str(raw_args[i].view_of())?
+        } catch {
+            std.Malformed {.. } => {
+                let raw = std.path.OsPath.from_bytes(raw_args[i].view_of())
+                let shown = std.path.OsPath.display_safe(raw)
+                std.sys.Stdio.eprintln(format_diagnostic(shown, "invalid UTF-8"))
+                return 2
+            },
+        }
+        args.push(text)
+        i = i + 1u64
+    }
+
+    let invocation = parse_args(args)
+    match invocation {
+        .Help => write_stdout(help_text()),
+        .Version => write_stdout("${version_line()}\n"),
+        .Usage { message } => {
+            std.sys.Stdio.eprintln(usage_error(message))
+            2
+        },
+        .Stdin => run_stdin(),
+        .Format { check, paths } => run_path_mode(check, paths),
+    }
+}
+
+/// Whether a raw argument list contains `flag` before `--`.
+priv fn raw_args_have_flag(args: [std.bytes.Bytes], flag: str) -> bool {
+    for arg in args {
+        let text = try {
+            std.bytes.to_str(arg.view_of())?
+        } catch {
+            std.Malformed {.. } => continue,
+        }
+        if text == "--" {
+            return false
+        }
+        if text == flag {
+            return true
+        }
+    }
+    false
+}
+
+/// Path mode: collect files, format each independently, report diagnostics,
+/// and return 0 (clean), 1 (`--check` found changes), or 2 (any error).
+priv fn run_path_mode(check: bool, paths: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let requested: Vec<str> = []
+    if paths.len() == 0 {
+        requested.push(".")
+    } else {
+        for path in paths {
+            requested.push(path.clone())
+        }
+    }
+
+    let outcome = walk_paths(requested.view_of())
+    let had_error = false
+    let had_change = false
+    for diag in outcome.diagnostics {
+        std.sys.Stdio.eprintln(format_diagnostic(diag.path, diag.message))
+        had_error = true
+    }
+    for file in outcome.files {
+        match process_file(check, file.path) {
+            .Changed => {
+                had_change = true
+                if check {
+                    if write_stdout("${file.path}\n") != 0 {
+                        had_error = true
+                    }
+                }
+            },
+            .Unchanged => {},
+            .Failed { line } => {
+                std.sys.Stdio.eprintln(line)
+                had_error = true
+            },
+        }
+    }
+
+    if had_error {
+        2
+    } else if check && had_change {
+        1
+    } else {
+        0
+    }
+}
+
+priv enum FileOutcome {
+    Changed,
+    Unchanged,
+    Failed { line: str },
+}
+
+/// Read, format, verify, and (unless `--check`) write one file.
+priv fn process_file(check: bool, path: str) -> FileOutcome needs { std.sys.Fs } {
+    let src: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind,.. } => return.Failed { line: format_io_diagnostic(path, kind) },
+        std.Malformed {.. } => return.Failed { line: format_invalid_utf8(path) },
+    }
+    let formatted: str = try {
+        format_source(src)?
+    } catch {
+        err => return.Failed { line: format_format_error(path, src, err) },
+    }
+    if formatted == src {
+        return.Unchanged
+    }
+    if check {
+        return.Changed
+    }
+    try {
+        write_in_place(path, formatted)?
+    } catch {
+        std.sys.IoError { kind,.. } => return.Failed { line: format_io_diagnostic(path, kind) },
+    }
+        .Changed
+}
+
+/// Write `text` through `path` in place (open with truncate, then write), which
+/// preserves the file's permissions and follows a symlink without replacing it.
+priv fn write_in_place(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        0
+    } catch {
+        std.sys.IoError {.. } => 2,
+    }
+}
+
+/// Stdin mode: read all of stdin, validate UTF-8, format it, and write only
+/// the formatted source to stdout. Failures report to stderr as `<stdin>`.
+priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        while std.sys.Stdio.read_in(mut bytes)? > 0u64 {}
+    } catch {
+        std.sys.IoError { kind,.. } => {
+            std.sys.Stdio.eprintln(format_io_diagnostic("<stdin>", kind))
+            return 2
+        },
+    }
+    let src: str = try {
+        bytes.to_str()?
+    } catch {
+        std.Malformed {.. } => {
+            std.sys.Stdio.eprintln(format_invalid_utf8("<stdin>"))
+            return 2
+        },
+    }
+    let formatted: str = try {
+        format_source(src)?
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln(format_format_error("<stdin>", src, err))
+            return 2
+        },
+    }
+    write_stdout(formatted)
+}

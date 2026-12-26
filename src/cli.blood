@@ -1,0 +1,85 @@
+/// Command-line parsing, usage text, and version text for `blood-fmt`.
+namespace blood_fmt
+
+/// What the command line asked `blood-fmt` to do.
+pub enum Invocation {
+    Help,
+    Version,
+    Stdin,
+    Format { check: bool, paths: Vec<str> },
+    Usage { message: str },
+}
+
+/// Parse arguments (without argv[0]) into an `Invocation`.
+///
+/// Help wins over every other argument before `--`; version wins over all
+/// remaining arguments except help. Unknown options and incompatible flag
+/// combinations return `.Usage` with a one-line message.
+pub fn parse_args(args: [str]) -> Invocation {
+    if has_flag(args, "--help") || has_flag(args, "-h") {
+        return.Help
+    }
+    if has_flag(args, "--version") || has_flag(args, "-V") {
+        return.Version
+    }
+
+    let stdin = false
+    let check = false
+    let options_done = false
+    let paths: Vec<str> = []
+    for arg in args {
+        if !options_done && arg == "--" {
+            options_done = true
+        } else if !options_done && arg == "--stdin" {
+            stdin = true
+        } else if !options_done && arg == "--check" {
+            check = true
+        } else if !options_done && is_option_like(arg) {
+            return.Usage { message: "unknown option '$arg'" }
+        } else {
+            paths.push(arg.clone())
+        }
+    }
+
+    if stdin && check {
+        return.Usage { message: "--check cannot be combined with --stdin" }
+    }
+    if stdin && !paths.is_empty() {
+        return.Usage { message: "--stdin does not accept path arguments" }
+    }
+    if stdin {
+        return.Stdin
+    }
+        .Format { check: check, paths: paths }
+}
+
+priv fn has_flag(args: [str], flag: str) -> bool {
+    for arg in args {
+        if arg == "--" {
+            return false
+        }
+        if arg == flag {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_option_like(arg: str) -> bool {
+    arg.starts_with("-") && arg != "-"
+}
+
+/// Version line printed by `--version` (kept in sync with `package.blood`).
+pub fn version_line() -> str {
+    "blood-fmt 0.1.0"
+}
+
+/// Two-line synopsis printed in help and appended to usage errors.
+pub fn synopsis() -> str {
+    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin"
+}
+
+/// Full text printed by `--help`.
+pub fn help_text() -> str {
+    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin         Read source from stdin and write formatted source to stdout\n  --check         Do not write files; print files that would change\n  -h, --help      Print this help and exit\n  -V, --version   Print version and exit\n  --              End of options; remaining arguments are paths\n"
+}

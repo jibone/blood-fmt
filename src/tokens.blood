@@ -1,0 +1,157 @@
+/// Token kinds, spans, and the shared keyword/punctuation/byte tables.
+///
+/// The tables mirror `anomalyco/blood` at the pinned reference checkout
+/// `8e21fca5ff17b076b7e0f07ce73b66ee9ca4f054`
+/// (`compiler/syntax/parse/token/kinds.blood`).
+namespace blood_fmt
+
+@derive(Eq, Copy)
+pub struct Span {
+    pub lo: u64,
+    pub hi: u64,
+}
+
+@derive(Eq, Copy)
+pub enum TokenKind {
+    Bom,
+    Shebang,
+    Comment,
+    Word,
+    Number,
+    String,
+    Char,
+    Punct,
+    Pin,
+    Eof,
+}
+
+@derive(Eq, Copy)
+pub struct Token {
+    pub kind: TokenKind,
+    pub lo: u64,
+    pub hi: u64,
+}
+
+pub struct LexError {
+    pub at: u64,
+    pub message: str,
+}
+
+priv fn lex_error(at: u64, message: str) -> LexError {
+    LexError { at: at, message: message.clone() }
+}
+
+/// View of the source bytes a token covers.
+priv fn token_text(src: str, tok: Token) -> view str {
+    src[tok.lo..tok.hi]
+}
+
+/// All keyword spellings from the four reference families:
+/// `Keyword`, `ExprHead`, `TypeHead`, and `ContextWord`.
+priv const KEYWORDS: [str; 67] = [
+    "namespace", "priv", "fn", "struct", "enum", "const", "test", "requires", "ensures",
+    "view", "mut", "move", "let", "if", "else", "match", "loop", "for", "recur", "continue",
+    "while", "return", "break", "region", "self", "Self", "true", "false",
+    "assert", "fail", "try", "provide", "scope", "fork", "all", "race", "quote", "race_ok", "with_timeout",
+    "dyn", "buf", "simd", "String", "Substring",
+    "is", "as", "in", "where", "from", "needs", "fails", "catch", "extern", "service", "layer",
+    "bundle", "default", "trait", "impl", "type", "linear", "defer", "copy", "errdefer",
+    "shareable", "pub", "prop",
+]
+
+/// All punctuation tokens the lexer can emit, longest spellings included.
+/// `@#<hex>` pins are `TokenKind.Pin`; `$$` inside strings is literal text,
+/// while `$` outside strings is a single-byte `Punct` token.
+priv const PUNCT_SPELLINGS: [str; 39] = [
+    "@", "$", "?", "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "=", "<", ">",
+    "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "..", "...", "->", "=>", "==", "!=",
+    "<=", ">=", "<<", ">>", "&&", "||", "??",
+]
+
+/// Binary/assignment operators from §6.3, including the ambiguous `<`/`>`
+/// spellings that spacing preserves but continuation still treats as operators.
+priv const BINARY_OPERATORS: [str; 22] = [
+    "+", "-", "*", "/", "%", "=", "==", "!=", "<=", ">=", "&&", "||", "??",
+    "->", "=>", "<<", ">>", "&", "^", "|", "<", ">",
+]
+
+/// Whether `text` is a binary/assignment operator from the shared §6.3 table.
+priv fn is_binary_operator(text: str) -> bool {
+    for op in BINARY_OPERATORS {
+        if text == op {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_keyword(word: str) -> bool {
+    for k in KEYWORDS {
+        if word == k {
+            return true
+        }
+    }
+    false
+}
+
+/// ASCII word byte: `0-9`, `A-Z`, `a-z`, or `_`.
+priv fn is_ascii_word(c: u8) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+}
+
+/// Word byte as the compiler's `lex_word_byte`: ASCII word bytes plus any non-ASCII byte.
+priv fn is_word_byte(c: u8) -> bool {
+    is_ascii_word(c) || c >= 128
+}
+
+priv fn has_utf8_bom(bytes: [u8], at: u64) -> bool {
+    at <= bytes.len() && bytes.len() - at >= 3
+        && bytes[at] == 0xEFu8 && bytes[at + 1] == 0xBBu8 && bytes[at + 2] == 0xBFu8
+}
+
+priv fn reject_non_ascii(bytes: [u8], at: u64) -> LexError {
+    if has_utf8_bom(bytes, at) {
+        lex_error(at, "unexpected UTF-8 BOM (U+FEFF); save the file as UTF-8 without a BOM")
+    } else {
+        lex_error(at, "expected ASCII identifier")
+    }
+}
+
+/// Advance over ASCII word bytes. Hitting a non-ASCII byte in a word is refused.
+priv fn ascii_word_end(bytes: [u8], start: u64) -> u64 fails { LexError } {
+    let end: u64 = bytes.len()
+    let i = start
+    while i < end && is_ascii_word(bytes[i]) {
+        i = i + 1
+    }
+    if i < end && bytes[i] >= 128 {
+        fail reject_non_ascii(bytes, i)
+    }
+    i
+}
+
+/// Advance over word bytes including non-ASCII bytes (numeric suffix scanning).
+priv fn word_end(bytes: [u8], at: u64) -> u64 {
+    let end: u64 = bytes.len()
+    let i = at
+    while i < end && is_word_byte(bytes[i]) {
+        i = i + 1
+    }
+    i
+}
+
+/// Numeric digit value for `0-9`, `a-f`, `A-F`; `255` when not a digit.
+priv fn digit_value(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { b - '0' }
+    else if b >= 'a' && b <= 'f' { (b - 'a') + 10u8 }
+    else if b >= 'A' && b <= 'F' { (b - 'A') + 10u8 }
+    else { 255u8 }
+}
+
+/// Radix for an integer base prefix byte, or `0` for decimal.
+priv fn integer_radix(prefix: u8) -> u8 {
+    if prefix == 'x' || prefix == 'X' { 16u8 }
+    else if prefix == 'o' || prefix == 'O' { 8u8 }
+    else if prefix == 'b' || prefix == 'B' { 2u8 }
+    else { 0u8 }
+}

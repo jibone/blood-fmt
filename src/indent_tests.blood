@@ -1,0 +1,179 @@
+namespace blood_fmt
+
+fn validate_delimiters(src: str) -> Result<(), FormatError> {
+    let tokens = try {
+        lex(src)?
+    } catch {
+        LexError { at, message } => return.Err(.Source { at: at, message: message }),
+    }
+    let stack: Vec<OpenDelimiter> = Vec.new()
+    for tok in tokens {
+        if is_content_token(tok.kind) {
+            update_delimiters(mut stack, src, tok)?
+        }
+    }
+    finish_delimiters(stack)
+}
+
+fn delimiter_error_at(src: str) -> u64 {
+    try {
+        validate_delimiters(src)?
+        999999u64
+    } catch {
+        FormatError.Source { at,.. } => at,
+        FormatError.Internal {.. } => 888888u64,
+    }
+}
+
+fn delimiter_error_message(src: str) -> str {
+    try {
+        validate_delimiters(src)?
+        ""
+    } catch {
+        FormatError.Source { message,.. } => message.clone(),
+        FormatError.Internal { detail } => detail.clone(),
+    }
+}
+
+fn first_content_token(src: str) -> Token fails { LexError } {
+    let tokens = lex(src)?
+    for tok in tokens {
+        if is_content_token(tok.kind) {
+            return tok
+        }
+    }
+    Token { kind:.Eof, lo: 0, hi: 0 }
+}
+
+fn assert_line_end(src: str, want: bool) fails { LexError } {
+    let tok = first_content_token(src)?
+    assert is_line_end_continuation(src, tok) == want
+}
+
+fn assert_line_start(src: str, want: bool) fails { LexError } {
+    let tok = first_content_token(src)?
+    assert is_line_start_continuation(src, tok) == want
+}
+
+fn brace_stack() -> Vec<OpenDelimiter> {
+    let stack: Vec<OpenDelimiter> = Vec.new()
+    stack.push(OpenDelimiter { kind:.Brace, at: 0 })
+    stack
+}
+
+test "delimiter validation accepts balanced nested delimiters and ignores comments and literals" {
+    let _ = validate_delimiters("fn f(a: (u64), b: [u8]) { [ ( ) ] }")?
+    let _ = validate_delimiters("// ) { ]\nlet s = \"}\"\nlet c = ')'\n")?
+    let _ = validate_delimiters("")?
+}
+
+test "delimiter errors report unmatched, mismatched, and unclosed delimiters" {
+    assert delimiter_error_at(")") == 0
+    assert delimiter_error_message(")").contains("unmatched closing delimiter")
+    assert delimiter_error_at("({])") == 2
+    assert delimiter_error_message("({])").contains("mismatched closing delimiter")
+    assert delimiter_error_at("[)") == 1
+    assert delimiter_error_message("[)").contains("expected `]`")
+    assert delimiter_error_at("fn f() {\n") == 7
+    assert delimiter_error_message("fn f() {\n").contains("unclosed delimiter `{`")
+    // Nested unclosed openers report the first unmatched opener.
+    assert delimiter_error_at("([{") == 0
+    assert delimiter_error_message("([{").contains("unclosed delimiter `(`")
+}
+
+test "line indentation accounts for depth, leading closers, and comment-only lines" {
+    let empty: Vec<OpenDelimiter> = Vec.new()
+    let no_code = LineInfo {
+        has_code: false,
+        first_code: Token { kind:.Comment, lo: 0, hi: 2 },
+        last_code: Token { kind:.Comment, lo: 0, hi: 2 },
+        leading_closers: 0,
+        has_top_level_arrow: false,
+    }
+    assert line_indent("//", empty, no_code, false) == 0
+    let braces = brace_stack()
+    assert line_indent("//", braces, no_code, false) == 4
+
+    let dot_tok = first_content_token(".")?
+    let code_info = LineInfo {
+        has_code: true,
+        first_code: dot_tok,
+        last_code: dot_tok,
+        leading_closers: 0,
+        has_top_level_arrow: false,
+    }
+    assert line_indent(".", empty, code_info, false) == 4
+    assert line_indent(".", empty, code_info, true) == 4
+    assert line_indent(".", braces, code_info, false) == 8
+
+    let closer_info = LineInfo {
+        has_code: true,
+        first_code: Token { kind:.Punct, lo: 0, hi: 1 },
+        last_code: Token { kind:.Punct, lo: 0, hi: 1 },
+        leading_closers: 1,
+        has_top_level_arrow: false,
+    }
+    assert line_indent("}", braces, closer_info, true) == 0
+
+    let nested: Vec<OpenDelimiter> = Vec.new()
+    nested.push(OpenDelimiter { kind:.Brace, at: 0 })
+    nested.push(OpenDelimiter { kind:.Paren, at: 1 })
+    let plus_tok = first_content_token("+")?
+    let plus_info = LineInfo {
+        has_code: true,
+        first_code: plus_tok,
+        last_code: plus_tok,
+        leading_closers: 0,
+        has_top_level_arrow: false,
+    }
+    // Inside `(` the delimiter depth already provides continuation indentation.
+    assert line_indent("+", nested, plus_info, true) == 8
+
+    // Multiple leading closers reduce effective depth by their count.
+    let triple: Vec<OpenDelimiter> = Vec.new()
+    triple.push(OpenDelimiter { kind:.Brace, at: 0 })
+    triple.push(OpenDelimiter { kind:.Paren, at: 1 })
+    triple.push(OpenDelimiter { kind:.Bracket, at: 2 })
+    let two_closers = LineInfo {
+        has_code: true,
+        first_code: Token { kind:.Punct, lo: 0, hi: 1 },
+        last_code: Token { kind:.Punct, lo: 1, hi: 2 },
+        leading_closers: 2,
+        has_top_level_arrow: false,
+    }
+    assert line_indent(")]", triple, two_closers, true) == 4
+}
+
+test "line-start and line-end continuation token tables" {
+    assert_line_start(".", true)?
+    assert_line_start("+", true)?
+    assert_line_start("-", true)?
+    assert_line_start("<-", true)?
+    assert_line_start("word", false)?
+    assert_line_start(",", false)?
+    assert_line_start("!", false)?
+    assert_line_start("?", false)?
+    assert_line_start(")", false)?
+
+    assert_line_end(".", true)?
+    assert_line_end("+", true)?
+    assert_line_end("-", true)?
+    assert_line_end("=", true)?
+    assert_line_end("->", true)?
+    assert_line_end("??", true)?
+    assert_line_end("word", false)?
+    assert_line_end(",", false)?
+    assert_line_end(":", false)?
+    assert_line_end("=>", false)?
+    assert_line_end("needs", true)?
+    assert_line_end("fails", true)?
+    assert_line_end("where", true)?
+    assert_line_end("requires", true)?
+    assert_line_end("ensures", true)?
+    assert_line_end("is", true)?
+    assert_line_end("in", true)?
+    assert_line_end("else", true)?
+    assert_line_end("catch", true)?
+    assert_line_end("return", true)?
+    assert_line_end("fail", true)?
+}

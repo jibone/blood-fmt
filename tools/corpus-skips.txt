@@ -1,0 +1,6 @@
+# Explicit corpus-gate skip list (blood-fmt-mvp.md §10.4).
+#
+# Format: <path relative to the Blood checkout> <one-line reason or issue reference>
+#
+# The goal is an empty list. Add a file only with a concrete rationale, and
+# remove the entry once the underlying lexical/layout gap is fixed.

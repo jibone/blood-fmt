@@ -1,0 +1,300 @@
+namespace blood_fmt
+
+fn str_lex_ok(src: str) -> Vec<Token> fails { LexError } {
+    lex(src)?
+}
+
+fn str_lex_error_at(src: str) -> u64 {
+    try {
+        let _ = lex(src)?
+        999999u64
+    } catch {
+        LexError { at,.. } => at,
+    }
+}
+
+fn str_lex_fails(src: str) -> bool {
+    try {
+        let _ = lex(src)?
+        false
+    } catch {
+        LexError {.. } => true,
+    }
+}
+
+fn str_lex_error_message(src: str) -> str {
+    try {
+        let _ = lex(src)?
+        ""
+    } catch {
+        LexError { message,.. } => message.clone(),
+    }
+}
+
+fn assert_one_string(src: str) -> () fails { LexError } {
+    let ts = str_lex_ok(src)?
+    assert ts.len() == 2
+    assert ts[0].kind is.String
+    assert token_text(src, ts[0]) == src
+    assert ts[1].kind is.Eof
+}
+
+test "ordinary escapes and Unicode scalars are accepted" {
+    let ok: Vec<str> = [
+        r#""a\n\r\t\0""#,
+        r#""\\ \" \'""#,
+        r#""\x41\x7f""#,
+        r#""\u{41}\u{+41}\u{1F600}""#,
+        r#""plain text""#,
+        r#""money $$ and $name and ${x + 1}""#,
+    ]
+    for src in ok {
+        assert_one_string(src)?
+    }
+}
+
+test "malformed escapes are refused at the backslash" {
+    let bad: Vec<str> = [
+        r#""\q""#,
+        r#""\x4""#,
+        r#""\x80""#,
+        r#""\x+4""#,
+        r#""\u{D800}""#,
+        r#""\u{110000}""#,
+        r#""\u41""#,
+        r#""\$""#,
+    ]
+    for src in bad {
+        assert str_lex_error_at(src) == 1
+    }
+}
+
+test "char literals accept one scalar and refuse multi-scalar spellings" {
+    let ok: Vec<str> = [
+        "'a'",
+        "'$'",
+        "'}'",
+        "'\\n'",
+        "'\\x7f'",
+        "'\\x41'",
+        "'é'",
+        "'界'",
+        "'🩸'",
+        "'\\u{1F600}'",
+        "'\\u{10FFFF}'",
+    ]
+    for src in ok {
+        let ts = str_lex_ok(src)?
+        assert ts.len() == 2
+        assert ts[0].kind is.Char
+        assert token_text(src, ts[0]) == src
+    }
+    assert str_lex_error_at("''") == 0
+    assert str_lex_error_at("'ab'") == 0
+    assert str_lex_error_at("'\\q'") == 1
+    assert str_lex_error_at("'a") == 0
+    assert str_lex_error_at("'a\nb'") == 0
+    for bad in [
+        "'\\x80'", "'\\xAA'", "'\\u{}'", "'\\u{d800}'", "'\\u{110000}'",
+        "'éé'", "'\n'", "'\r'",
+    ] {
+        assert str_lex_fails(bad)
+    }
+}
+
+test "interpolation holes nest quotes, braces, byte strings, and raw identifiers" {
+    let ok: Vec<str> = [
+        r#""$name""#,
+        r#""${x + 1}""#,
+        r#""${f("x")}""#,
+        r#""a ${f({ x => "}" })} b""#,
+        r#""${b"a}b"}""#,
+        r#""${r#let}""#,
+        r#""${a}${b} cost $$5 $x""#,
+    ]
+    for src in ok {
+        assert_one_string(src)?
+    }
+}
+
+test "interpolation holes refuse comments, escapes, and unterminated holes" {
+    assert str_lex_error_at("\"$${a // note\n}\"") == 5
+    assert str_lex_error_at(r#""${\"x\"}""#) == 3
+    assert str_lex_error_at(r#""${a"#) == 1
+    assert str_lex_error_at(r#""${"#) == 1
+}
+
+test "interpolation holes handle escaped r# tags, raw/C/block strings, and nested blocks" {
+    let ok: Vec<str> = [
+        "\"$${r#r\"a\\\"}\"}\"",
+        "\"$${r#b\"é\"}\"",
+        "\"$${r#b\"$${\"}\"}\"}\"",
+        "\"$${r#c\"$$x\"}\"",
+        "\"$${r#c\"\\0\"}\"",
+        "\"$${r#b\"\"\"\n  é\n  \"\"\"}\"",
+        "\"$${r#c\"\"\"\n  $$x\n  \"\"\"}\"",
+        "\"$${m.r#r\"\"\"\n  hi}\n  \"\"\"}\"",
+        "\"$${r#\"a\"}\"#}\"",
+        "\"$${r##\"a}\"#\"##}\"",
+        "\"$${f(r#r, r#\"a}\"#)}\"",
+        "\"$${f(\"\"\"\n  x}\n  \"\"\")}\"",
+    ]
+    for src in ok {
+        assert_one_string(src)?
+    }
+    assert str_lex_fails("\"$${r#b\"\"\"hi\"\"\"}\"")
+    assert str_lex_error_at("\"$${r#café}\"") == 8
+    assert_one_string("\"$${r#123}\"")?
+}
+
+test "interpolation nesting refuses past MAX_HOLE_DEPTH" {
+    let open_128 = "\""
+    let close_128 = ""
+    for _i in 0..128 {
+        open_128.push("$${\"")
+        close_128.push("\"}")
+    }
+    close_128.push("\"")
+    let ok_deep = "${open_128}x${close_128}"
+    assert_one_string(ok_deep)?
+
+    let open_129 = "\""
+    let close_129 = ""
+    for _i in 0..129 {
+        open_129.push("$${\"")
+        close_129.push("\"}")
+    }
+    close_129.push("\"")
+    let too_deep = "${open_129}x${close_129}"
+    assert str_lex_error_at(too_deep) == 385
+    assert str_lex_error_message(too_deep).contains("maximum parser depth")
+}
+
+test "block strings accept simple and indented content" {
+    let simple = "\"\"\"\nHello\n\"\"\""
+    assert_one_string(simple)?
+    let indented = "\"\"\"\n    a\n      b\n    \"\"\""
+    assert_one_string(indented)?
+    let blank_line = "\"\"\"\n    a\n\n    b\n    \"\"\""
+    assert_one_string(blank_line)?
+    let tagged = "t\"\"\"\n    body\n    \"\"\""
+    let ts = str_lex_ok(tagged)?
+    assert ts.len() == 3
+    assert ts[0].kind is.Word
+    assert ts[1].kind is.String
+}
+
+test "block strings cover CRLF, CR, tabs, nested literals, and multiline holes" {
+    let ok: Vec<str> = [
+        "\"\"\"\n\"\"\"",
+        "\"\"\"\n    \"\"\"",
+        "\"\"\" \t\r\n\t  top\r\n\t\n\t  \r\t   é $$x\r\n\t  \n\t  \"\"\"",
+        "\"\"\"\na\n  b\n\tc\n\"\"\"",
+        "\"\"\"\n    \ta\n     b\n    \"\"\"",
+        "\"\"\"\n\n \n  \n      \n    \t\n    \"\"\"",
+        "\"\"\"\n  $${1 +\n2}end\n  \"\"\"",
+        "\"\"\"\n  $${b\"a}\"}\n  $${c\"b}\"}\n  $${r#\"c}\"#}\n  \"\"\"",
+        "\"\"\"\n  $${f(\"\"\"\n    inner\n    \"\"\")}\n  \"\"\"",
+        "\"\"\"\n  $${r#b\"\"\"\n    é\n    \"\"\"}\n  \"\"\"",
+    ]
+    for src in ok {
+        assert_one_string(src)?
+    }
+}
+
+test "block strings refuse opening text, misplaced closers, and bad indentation" {
+    assert str_lex_error_at("\"\"\"hello\n\"\"\"") == 3
+    assert str_lex_error_at("\"\"\"\nhello\"\"\"\n\"\"\"") == 9
+    assert str_lex_error_at("\"\"\"\n    \"\"\"\"") == 11
+    assert str_lex_error_at("\"\"\"\n\t one\n    \"\"\"") == 4
+    assert str_lex_error_at("\"\"\"\nabc") == 0
+    let bad: Vec<str> = [
+        "\"\"\"",
+        "\"\"\"   \t",
+        "\"\"\"x\n\"\"\"",
+        "\"\"\"  x\n\"\"\"",
+        "\"\"\"\"\"\"",
+        "\"\"\"\n",
+        "\"\"\"\n  hello",
+        "\"\"\"\n  hello\n  \"\"",
+        "\"\"\"\n  $${1 + 2",
+        "\"\"\"\ntext\"\"\"",
+        "\"\"\"\n  a \"\"\" b\n  \"\"\"",
+        "\"\"\"\n  $${a // b}\n  \"\"\"",
+        "\"\"\"\n  \\q\n  \"\"\"",
+        "\"\"\"\n  short\n    \"\"\"",
+        "\"\"\"\n    ok\n  short\n    \"\"\"",
+        "\"\"\"\n\t\n    \"\"\"",
+        "\"\"\"\n    ok\n \t\n    \"\"\"",
+        "\"\"\"\n    $${1 +\n2}end\n  bad\n    \"\"\"",
+        "\"\"\"\n  short\n    \"\"\"\"",
+        "\"\"\"\n  short\n",
+    ]
+    for src in bad {
+        assert str_lex_fails(src)
+    }
+}
+
+test "byte strings are ASCII only with byte escapes and simple escapes" {
+    let ok: Vec<str> = [
+        r#"b"hi""#,
+        r#"b"\x41\n""#,
+        r#"b"\x00\xff""#,
+        r#"b"plain $ text""#,
+    ]
+    for src in ok {
+        assert_one_string(src)?
+    }
+    assert str_lex_error_at("b\"é\"") == 2
+    assert str_lex_error_at("b\"\"\"hi\"\"\"") == 0
+    assert str_lex_error_at(r#"b"\u{41}""#) == 2
+    assert str_lex_error_at("b\"hi") == 0
+    assert str_lex_error_at(r#"b"\xG0""#) == 2
+    assert str_lex_error_at(r#"b"\x4""#) == 2
+    assert str_lex_error_at(r#"b"\q""#) == 2
+    assert str_lex_error_at("x b\"abc") == 2
+}
+
+test "C strings allow UTF-8 and standard escapes but not holes or NUL" {
+    let ok: Vec<str> = [
+        r#"c"hi""#,
+        r#"c"é""#,
+        r#"c"\n""#,
+        r#"c"$$""#,
+        "c\"AB\\n\\r\\t\\\\\\\"'$$$$\\x41\\u{3bb}\"",
+    ]
+    for src in ok {
+        assert_one_string(src)?
+    }
+    assert str_lex_error_at("c\"\"\"hi\"\"\"") == 0
+    assert str_lex_error_at(r#"c"$x""#) == 2
+    assert str_lex_error_at(r#"c"${x}""#) == 2
+    assert str_lex_error_at(r#"c"\0""#) == 2
+    assert str_lex_error_at(r#"c"ab\0cd""#) == 4
+    assert str_lex_error_at(r#"c"\x00""#) == 2
+    assert str_lex_error_at(r#"c"a\u{0}b""#) == 3
+    assert str_lex_error_at(r#"c"\u{0000}""#) == 2
+    assert str_lex_error_at(r#"c"\q""#) == 2
+    assert str_lex_error_at("x c\"unterminated") == 2
+}
+
+test "raw strings keep backslashes and dollars verbatim" {
+    assert_one_string(r#"r"$x\n""#)?
+    let hash_src = r##"r#"a"b"#"##
+    assert_one_string(hash_src)?
+}
+
+test "raw NUL bytes match reference literal contexts" {
+    let nul = std.text.from_scalar(0u32)
+    assert_one_string("\"a${nul}b\"")?
+    assert_one_string("r\"a${nul}b\"")?
+    assert_one_string("r#\"a${nul}b\"#")?
+    assert_one_string("\"\"\"\na${nul}b\n\"\"\"")?
+    assert_one_string("b\"a${nul}b\"")?
+    let ch = "'${nul}'"
+    let ts = str_lex_ok(ch)?
+    assert ts.len() == 2
+    assert ts[0].kind is.Char
+    assert token_text(ch, ts[0]) == ch
+    assert str_lex_error_at("c\"a${nul}b\"") == 3
+}

@@ -1,0 +1,180 @@
+/// Delimiter stack, line indentation, and continuation logic.
+///
+/// Implements §5 of `blood-fmt-mvp.md`. Delimiter balance is validated here,
+/// not in the lexer: every unmatched, mismatched, or unclosed delimiter becomes
+/// a source-located `FormatError`.
+namespace blood_fmt
+
+@derive(Eq, Copy)
+priv enum DelimiterKind {
+    Paren,
+    Bracket,
+    Brace,
+}
+
+@derive(Eq, Copy)
+priv struct OpenDelimiter {
+    kind: DelimiterKind,
+    at: u64,
+}
+
+/// Snapshot of one physical source line's code tokens, used before emitting
+/// the line's indentation.
+@derive(Eq, Copy)
+priv struct LineInfo {
+    has_code: bool,
+    first_code: Token,
+    last_code: Token,
+    leading_closers: u64,
+    has_top_level_arrow: bool,
+}
+
+priv fn opener_for(kind: DelimiterKind) -> str {
+    match kind {
+        .Paren => "(",
+        .Bracket => "[",
+        .Brace => "{",
+    }
+}
+
+priv fn closer_for(kind: DelimiterKind) -> str {
+    match kind {
+        .Paren => ")",
+        .Bracket => "]",
+        .Brace => "}",
+    }
+}
+
+priv fn is_opener(src: str, tok: Token) -> bool {
+    if !(tok.kind is.Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    text == "(" || text == "[" || text == "{"
+}
+
+priv fn is_closer(src: str, tok: Token) -> bool {
+    if !(tok.kind is.Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    text == ")" || text == "]" || text == "}"
+}
+
+priv fn opener_kind(text: view str) -> Option<DelimiterKind> {
+    if text == "(" {
+        return.Some(.Paren)
+    }
+    if text == "[" {
+        return.Some(.Bracket)
+    }
+    if text == "{" {
+        return.Some(.Brace)
+    }
+        .None
+}
+
+/// Update the delimiter stack for one token, reporting balance errors at the
+/// offending closer token's offset.
+priv fn update_delimiters(mut stack: Vec<OpenDelimiter>, src: str, tok: Token) -> Result<(), FormatError> {
+    if !(tok.kind is.Punct) {
+        return.Ok(())
+    }
+    let text = token_text(src, tok)
+    match opener_kind(text) {
+        .Some(kind) => {
+            stack.push(OpenDelimiter { kind: kind, at: tok.lo })
+            return.Ok(())
+        }
+        .None => {}
+    }
+    if text != ")" && text != "]" && text != "}" {
+        return.Ok(())
+    }
+    let n = stack.len()
+    if n == 0 {
+        return.Err(.Source {
+                at: tok.lo,
+                message: "unmatched closing delimiter `$text`",
+        })
+    }
+    let top = stack[n - 1]
+    let want = closer_for(top.kind)
+    if want != text {
+        let open = opener_for(top.kind)
+        return.Err(.Source {
+                at: tok.lo,
+                message: "mismatched closing delimiter `$text` (expected `$want` for `$open` at byte ${top.at})",
+        })
+    }
+    stack = stack.slice(0, n - 1)
+        .Ok(())
+}
+
+/// Validate that every opener was closed by the end of the input.
+priv fn finish_delimiters(stack: Vec<OpenDelimiter>) -> Result<(), FormatError> {
+    if stack.len() == 0 {
+        return.Ok(())
+    }
+    let open = stack[0]
+    let ch = opener_for(open.kind)
+        .Err(.Source {
+            at: open.at,
+            message: "unclosed delimiter `$ch`",
+    })
+}
+
+/// Whether a token starts a continuation line: `.` or a shared binary operator.
+priv fn is_line_start_continuation(src: str, tok: Token) -> bool {
+    if !(tok.kind is.Punct) {
+        return false
+    }
+    let text = token_text(src, tok)
+    if text == "." {
+        return true
+    }
+    is_binary_operator(text)
+}
+
+/// Whether a code token ending a line keeps the expression going.
+/// Separator tokens `,`, `:`, and `=>` are deliberately excluded.
+priv fn is_line_end_continuation(src: str, tok: Token) -> bool {
+    let text = token_text(src, tok)
+    if tok.kind is.Word {
+        return text == "needs" || text == "fails" || text == "where"
+            || text == "requires" || text == "ensures" || text == "is"
+            || text == "in" || text == "else" || text == "catch"
+            || text == "return" || text == "fail"
+    }
+    if tok.kind is.Punct {
+        if text == "." {
+            return true
+        }
+        if text == "=>" {
+            return false
+        }
+        return is_binary_operator(text)
+    }
+    false
+}
+
+/// Spaces to emit before this line's first token.
+priv fn line_indent(src: str, stack: [OpenDelimiter], info: LineInfo, prev_code_continues: bool) -> u64 {
+    let depth = stack.len()
+    let effective = if info.leading_closers > depth { 0u64 } else { depth - info.leading_closers }
+    let top_allows = depth == 0 || stack[depth - 1].kind is.Brace
+    let bonus = 0u64
+    if top_allows && info.leading_closers == 0 {
+        // A leading `.` is normally method-chain continuation, but `.Variant =>`
+        // match arms also start with a dot. A top-level `=>` marks the arm so
+        // the pattern itself is not over-indented.
+        let dot_arm = info.has_top_level_arrow && info.first_code.kind is.Punct
+            && token_text(src, info.first_code) == "."
+        let starts_continuation = info.has_code && !dot_arm
+            && is_line_start_continuation(src, info.first_code)
+        if prev_code_continues || starts_continuation {
+            bonus = 1
+        }
+    }
+    4u64 * (effective + bonus)
+}

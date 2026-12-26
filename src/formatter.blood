@@ -1,0 +1,229 @@
+/// Formatting pipeline and post-format re-lex verification.
+///
+/// Implements trivia/layout/idempotent formatting (§4, §5) and horizontal
+/// spacing (§6). After rendering, the output is re-lexed and checked against
+/// the input token and comment sequence before it is returned.
+namespace blood_fmt
+
+/// A formatting failure: either a source-located lex/layout error or an
+/// internal verification failure.
+pub enum FormatError {
+    Source { at: u64, message: str },
+    Internal { detail: str },
+}
+
+/// Format `src` purely in memory. No filesystem, argv, or environment access.
+pub fn format_source(src: str) -> Result<str, FormatError> {
+    let tokens = try {
+        lex(src)?
+    } catch {
+        LexError { at, message } => return.Err(.Source { at: at, message: message }),
+    }
+    let out = render(src, tokens)?
+    verify_relex(src, tokens, out)?
+        .Ok(out)
+}
+
+/// Render tokens and their inter-token trivia into formatted source.
+priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
+    let out = ""
+    if tokens.len() > 0 && tokens[0].kind is.Bom {
+        out.push(src[tokens[0].lo..tokens[0].hi])
+    }
+
+    let content: Vec<Token> = Vec.new()
+    for tok in tokens {
+        if is_content_token(tok.kind) {
+            content.push(tok)
+        }
+    }
+    if content.len() == 0 {
+        return.Ok(out)
+    }
+
+    let newline = line_ending(src, tokens)
+    let stack: Vec<OpenDelimiter> = Vec.new()
+    let prev_code_continues = false
+    let first_emitted = false
+    let prev_hi: u64 = 0
+    let idx: u64 = 0
+
+    while idx < content.len() {
+        // Group tokens joined by same-line gaps into one physical line.
+        let j = idx + 1
+        while j < content.len() && gap_break_count(src, content[j - 1].hi, content[j].lo) == 0 {
+            j = j + 1
+        }
+
+        let info = analyze_line(src, content, idx, j)
+        if first_emitted {
+            let breaks = gap_break_count(src, prev_hi, content[idx].lo)
+            if breaks > 1 {
+                prev_code_continues = false
+            }
+            let emitted = if breaks > 1 { 2u64 } else { 1u64 }
+            let b = 0u64
+            while b < emitted {
+                out.push(newline)
+                b = b + 1
+            }
+        }
+        if !(content[idx].kind is.Shebang) {
+            push_spaces(mut out, line_indent(src, stack, info, prev_code_continues))
+        }
+
+        let k = idx
+        while k < j {
+            let tok = content[k]
+            if k > idx {
+                let prev_tok = content[k - 1]
+                let gap_had_space = tok.lo > prev_tok.hi
+                let prev_prev: Option<Token> = if k >= idx + 2u64 {
+                        .Some(content[k - 2])
+                } else {
+                        .None
+                }
+                let next_next: Option<Token> = if k + 1u64 < j {
+                        .Some(content[k + 1])
+                } else {
+                        .None
+                }
+                if space_between(src, prev_tok, tok, prev_prev, next_next, gap_had_space) {
+                    out.push(" ")
+                }
+            }
+            push_token(mut out, src, tok)
+            update_delimiters(mut stack, src, tok)?
+            k = k + 1
+        }
+
+        if info.has_code {
+            prev_code_continues = is_line_end_continuation(src, info.last_code)
+        }
+        first_emitted = true
+        prev_hi = content[j - 1].hi
+        idx = j
+    }
+
+    finish_delimiters(stack)?
+    out.push(newline)
+        .Ok(out)
+}
+
+/// Classify a line's code tokens before indentation is emitted.
+priv fn analyze_line(src: str, toks: [Token], lo: u64, hi: u64) -> LineInfo {
+    let dummy = Token { kind:.Eof, lo: 0, hi: 0 }
+    let has_code = false
+    let first_code = dummy
+    let last_code = dummy
+    let leading_closers = 0u64
+    let counting_closers = true
+    let has_top_level_arrow = false
+    let rel_depth = 0u64
+    let i = lo
+    while i < hi {
+        let tok = toks[i]
+        if tok.kind is.Comment || tok.kind is.Shebang || tok.kind is.Bom || tok.kind is.Eof {
+            // Comments and shebangs do not carry code or delimiter state.
+        } else {
+            if !has_code {
+                first_code = tok
+                has_code = true
+            }
+            last_code = tok
+            if counting_closers {
+                if is_closer(src, tok) {
+                    leading_closers = leading_closers + 1
+                } else {
+                    counting_closers = false
+                }
+            }
+            if tok.kind is.Punct {
+                let text = token_text(src, tok)
+                if text == "(" || text == "[" || text == "{" {
+                    rel_depth = rel_depth + 1
+                } else if text == ")" || text == "]" || text == "}" {
+                    if rel_depth > 0 {
+                        rel_depth = rel_depth - 1
+                    }
+                } else if text == "=>" && rel_depth == 0 {
+                    has_top_level_arrow = true
+                }
+            }
+        }
+        i = i + 1
+    }
+    LineInfo {
+        has_code: has_code,
+        first_code: first_code,
+        last_code: last_code,
+        leading_closers: leading_closers,
+        has_top_level_arrow: has_top_level_arrow,
+    }
+}
+
+priv fn push_spaces(mut out: str, count: u64) {
+    let i = 0u64
+    while i < count {
+        out.push(" ")
+        i = i + 1
+    }
+}
+
+/// Append a token's text, trimming trailing spaces/tabs on comments/shebangs.
+priv fn push_token(mut out: str, src: str, tok: Token) {
+    let end = content_end(src, tok)
+    out.push(src[tok.lo..end])
+}
+
+/// Verify that `out` re-lexes to the same token sequence as `src`: same kinds
+/// and exact text (byte-for-byte except trailing spaces/tabs on comments and
+/// shebangs, which §5.5/§4.1 permit trimming), same order, including BOM and
+/// comment placement. `Eof` is implicit. Failure is an internal error.
+priv fn verify_relex(src: str, before: [Token], out: str) -> Result<(), FormatError> {
+    let after = try {
+        lex(out)?
+    } catch {
+        LexError { at, message } => return.Err(.Internal {
+                detail: "formatted output failed to re-lex at byte ${at}: $message",
+        }),
+    }
+
+    let before_toks: Vec<Token> = Vec.new()
+    for tok in before {
+        if !(tok.kind is.Eof) {
+            before_toks.push(tok)
+        }
+    }
+    let after_toks: Vec<Token> = Vec.new()
+    for tok in after {
+        if !(tok.kind is.Eof) {
+            after_toks.push(tok)
+        }
+    }
+
+    if before_toks.len() != after_toks.len() {
+        return.Err(.Internal {
+                detail: "token count changed from ${before_toks.len()} to ${after_toks.len()}",
+        })
+    }
+    let i = 0u64
+    while i < before_toks.len() {
+        let a = before_toks[i]
+        let b = after_toks[i]
+        if a.kind != b.kind {
+            return.Err(.Internal {
+                    detail: "token ${i} changed kind after formatting",
+            })
+        }
+        let a_end = content_end(src, a)
+        let b_end = content_end(out, b)
+        if src[a.lo..a_end] != out[b.lo..b_end] {
+            return.Err(.Internal {
+                    detail: "token ${i} changed text after formatting",
+            })
+        }
+        i = i + 1
+    }
+        .Ok(())
+}

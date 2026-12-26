@@ -1,0 +1,72 @@
+namespace blood_fmt
+
+fn trivia_breaks(src: str) -> u64 {
+    gap_break_count(src, 0, src.len())
+}
+
+fn trivia_last_break_end(src: str) -> u64 {
+    last_break_end(src, 0, src.len())
+}
+
+fn lex_tokens(src: str) -> Vec<Token> fails { LexError } {
+    lex(src)?
+}
+
+test "gap break counting treats CRLF, LF, and lone CR as one break each" {
+    assert trivia_breaks("") == 0
+    assert trivia_breaks("  \t") == 0
+    assert trivia_breaks("\n") == 1
+    assert trivia_breaks("\r\n") == 1
+    assert trivia_breaks("\r") == 1
+    assert trivia_breaks("\r\n\n\r") == 3
+    assert trivia_breaks("\n \t\n") == 2
+    assert trivia_breaks("\r\r\n") == 2
+}
+
+test "last break end lands immediately after the final sequence" {
+    assert trivia_last_break_end("   ") == 0
+    assert trivia_last_break_end("\n   ") == 1
+    assert trivia_last_break_end("\r\n  ") == 2
+    assert trivia_last_break_end("\n\n  ") == 2
+    assert trivia_last_break_end("\r \n\t") == 3
+}
+
+test "line ending picks the first inter-token break, including edges" {
+    let lf_src = "a\nb"
+    let lf_ts = lex_tokens(lf_src)?
+    assert line_ending(lf_src, lf_ts) == "\n"
+
+    let crlf_src = "a\r\nb\n"
+    let crlf_ts = lex_tokens(crlf_src)?
+    assert line_ending(crlf_src, crlf_ts) == "\r\n"
+
+    let lone_cr = "a\rb"
+    let cr_ts = lex_tokens(lone_cr)?
+    assert line_ending(lone_cr, cr_ts) == "\n"
+
+    let leading_crlf = "\r\n\r\nfn"
+    let lead_ts = lex_tokens(leading_crlf)?
+    assert line_ending(leading_crlf, lead_ts) == "\r\n"
+
+    let trailing_crlf = "fn\r\n"
+    let trail_ts = lex_tokens(trailing_crlf)?
+    assert line_ending(trailing_crlf, trail_ts) == "\r\n"
+
+    let no_break = "fn main() {}"
+    let none_ts = lex_tokens(no_break)?
+    assert line_ending(no_break, none_ts) == "\n"
+}
+
+test "content end trims only comment and shebang trailing spaces and tabs" {
+    let comment = "// hi  \t"
+    let ct = Token { kind:.Comment, lo: 0, hi: comment.len() }
+    assert comment[ct.lo..content_end(comment, ct)] == "// hi"
+
+    let shebang = "#! /bin/blood \t "
+    let st = Token { kind:.Shebang, lo: 0, hi: shebang.len() }
+    assert shebang[st.lo..content_end(shebang, st)] == "#! /bin/blood"
+
+    let word = "abc  \t"
+    let wt = Token { kind:.Word, lo: 0, hi: word.len() }
+    assert content_end(word, wt) == word.len()
+}

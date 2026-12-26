@@ -1,0 +1,485 @@
+namespace blood_fmt
+
+fn lex_ok(src: str) -> Vec<Token> fails { LexError } {
+    lex(src)?
+}
+
+fn lex_error_at(src: str) -> u64 {
+    try {
+        let _ = lex(src)?
+        999999u64
+    } catch {
+        LexError { at,.. } => at,
+    }
+}
+
+fn lex_error_message(src: str) -> str {
+    try {
+        let _ = lex(src)?
+        ""
+    } catch {
+        LexError { message,.. } => message.clone(),
+    }
+}
+
+fn assert_lex_texts(src: str, texts: [str]) fails { LexError } {
+    let ts = lex(src)?
+    assert ts.len() == texts.len()
+    for i in 0..texts.len() {
+        assert token_text(src, ts[i]) == texts[i]
+    }
+}
+
+test "lexer spans and kinds" {
+    let src = "a\r\n12u8 \"é\" '界'->\r"
+    let ts = lex_ok(src)?
+    assert ts.len() == 6
+    assert ts[0].kind is.Word
+    assert ts[1].kind is.Number
+    assert ts[2].kind is.String
+    assert ts[3].kind is.Char
+    assert ts[4].kind is.Punct
+    assert ts[5].kind is.Eof
+    let texts: Vec<str> = ["a", "12u8", "\"é\"", "'界'", "->", ""]
+    let starts: Vec<u64> = [0, 3, 8, 13, 18, 21]
+    for i in 0..6 {
+        assert token_text(src, ts[i]) == texts[i]
+        assert ts[i].lo == starts[i]
+        assert ts[i].hi == starts[i] + texts[i].len()
+    }
+}
+
+test "lexer separates operators by longest match and does not fold signs" {
+    let src = "\n-42..0 ... . => == != <= >= << >> && || ?? ? :"
+    let ts = lex_ok(src)?
+    let texts: Vec<str> = ["-", "42", "..", "0", "...", ".", "=>", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "??", "?", ":", ""]
+    assert ts.len() == texts.len()
+    for i in 0..texts.len() {
+        assert token_text(src, ts[i]) == texts[i]
+    }
+    let empty = lex_ok("")?
+    assert empty.len() == 1
+    assert empty[0].kind is.Eof
+}
+
+test "lexer emits comments for both line and doc comments" {
+    let src = "// c\n/// doc\n//// four\nx"
+    let ts = lex_ok(src)?
+    assert ts.len() == 5
+    assert ts[0].kind is.Comment
+    assert token_text(src, ts[0]) == "// c"
+    assert ts[1].kind is.Comment
+    assert token_text(src, ts[1]) == "/// doc"
+    assert ts[2].kind is.Comment
+    assert token_text(src, ts[2]) == "//// four"
+    assert ts[3].kind is.Word
+    assert token_text(src, ts[3]) == "x"
+    assert ts[4].kind is.Eof
+
+    let tight = "a//b\r\nc"
+    let tt = lex_ok(tight)?
+    assert tt.len() == 4
+    assert token_text(tight, tt[1]) == "//b"
+    assert tt[1].lo == 1
+    assert tt[1].hi == 4
+    assert token_text(tight, tt[2]) == "c"
+    assert tt[2].lo == 6
+}
+
+test "shebang and leading BOM" {
+    let src = "#!/usr/bin/env blood\nfn main() {}"
+    let ts = lex_ok(src)?
+    assert ts[0].kind is.Shebang
+    assert token_text(src, ts[0]) == "#!/usr/bin/env blood"
+    assert ts[0].lo == 0
+    assert ts[0].hi == 20
+    assert ts[1].kind is.Word
+    assert token_text(src, ts[1]) == "fn"
+    assert ts[1].lo == 21
+
+    let bom = std.text.from_scalar(0xFEFFu32)
+    let with_bom = "${bom}fn main() {}"
+    let tb = lex_ok(with_bom)?
+    assert tb[0].kind is.Bom
+    assert tb[0].lo == 0
+    assert tb[0].hi == 3
+    assert tb[1].kind is.Word
+    assert token_text(with_bom, tb[1]) == "fn"
+    assert tb[1].lo == 3
+
+    let only = lex_ok(bom)?
+    assert only.len() == 2
+    assert only[0].kind is.Bom
+    assert only[1].kind is.Eof
+    assert only[1].lo == 3
+
+    let sh = "${bom}#!/usr/bin/env blood\nfn main() {}"
+    let tsh = lex_ok(sh)?
+    assert tsh[0].kind is.Bom
+    assert tsh[1].kind is.Shebang
+    assert token_text(sh, tsh[1]) == "#!/usr/bin/env blood"
+}
+
+test "mid-file BOM and non-ASCII outside literals are refused" {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    assert lex_error_at("${bom}${bom}fn f() {}") == 3
+    assert lex_error_at(" ${bom}fn f() {}") == 1
+    assert lex_error_at("#!/usr/bin/env blood\n${bom}fn f() {}") == 21
+    assert lex_error_at("fn a${bom}() {}") == 4
+    assert lex_error_at("café") == 3
+    assert lex_error_at("é") == 0
+    assert lex_error_at("12${bom}") == 2
+    assert lex_error_message("12${bom}").contains("BOM")
+    assert lex_error_at("let x = 1 #!\n") == 10
+    assert lex_error_at("fn f() {}\n#!\n") == 10
+}
+
+test "lexer refuses unsupported tokens at their source byte" {
+    assert lex_error_at("/* note */") == 0
+    assert lex_error_at("a /* note */") == 2
+    assert lex_error_at("`") == 0
+    assert lex_error_at("a::b") == 1
+    assert lex_error_at("#[derive(Copy)]") == 0
+    assert lex_error_at("a #") == 2
+    assert lex_error_at("@#") == 0
+    assert lex_error_at("@#xyz") == 0
+    let pin = lex_ok("@#1f")?
+    assert pin[0].kind is.Pin
+    assert token_text("@#1f", pin[0]) == "@#1f"
+    let pin_up = lex_ok("@#1F")?
+    assert pin_up[0].kind is.Pin
+    assert token_text("@#1F", pin_up[0]) == "@#1"
+    assert pin_up[1].kind is.Word
+    assert token_text("@#1F", pin_up[1]) == "F"
+    let dollar = lex_ok("$$x")?
+    assert dollar[0].kind is.Punct
+    assert token_text("$$x", dollar[0]) == "$$"
+    assert dollar[1].kind is.Word
+    assert token_text("$$x", dollar[1]) == "x"
+}
+
+test "strings and chars basic forms and refusals" {
+    assert lex_ok("\"$$name\"")?[0].kind is.String
+    assert lex_ok("\"$${x}\"")?[0].kind is.String
+    assert lex_ok("\"a\\n\"")?[0].kind is.String
+    assert lex_ok("\"a\n\"")?[0].kind is.String
+    assert lex_error_at("\"\"\"") == 0
+    assert lex_error_at("a \"unfinished") == 2
+    assert lex_error_at("''") == 0
+    assert lex_error_at("'ab'") == 0
+    assert lex_error_at("'\\q'") == 1
+    assert lex_error_at("'a") == 0
+}
+
+test "lexer checks decimal literals and rejects unsupported number forms" {
+    let bad: Vec<str> = ["12Z", "0x", "0b2", "1e-", "256u8", "128i8", "18446744073709551616"]
+    for text in bad {
+        assert lex_error_at(text) == 0
+    }
+    let good: Vec<str> = ["1_f32", "18446744073709551615u64", "255u8", "127i8", "0001", "1f32", "1f64", "0755"]
+    for text in good {
+        let ts = lex_ok(text)?
+        assert ts.len() == 2
+        assert ts[0].kind is.Number
+        assert token_text(text, ts[0]) == text
+    }
+}
+
+test "lexer refuses gap underscores in fractions and exponents" {
+    let cases: Vec<(str, u64)> = [
+        ("1_.2", 1), ("1_e3", 1), ("1.2_e3", 3), ("1e_3", 2), ("1e+_3", 3),
+        ("1e-_3", 3), ("1.2_", 3), ("1e3_", 3), ("1.2e3_", 5),
+    ]
+    for (text, at) in cases {
+        assert lex_error_at(text) == at
+    }
+    let good: Vec<str> = ["1_f32", "1.2_f64", "1e3_f64", "1.5e0_1", "3.834_962_844_848_633E-4f64", "1_2u8"]
+    for text in good {
+        let ts = lex_ok(text)?
+        assert ts.len() == 2
+        assert ts[0].kind is.Number
+    }
+    let field = lex_ok("1._2")?
+    assert field.len() == 4
+    assert token_text("1._2", field[0]) == "1"
+    assert token_text("1._2", field[1]) == "."
+    assert token_text("1._2", field[2]) == "_2"
+}
+
+test "radix literals accept upper/lower prefixes and refuse malformed ones" {
+    let ok: Vec<str> = [
+        "0b0", "0o0", "0o600", "0o755u32", "0O755u32", "0o177i8", "0755",
+        "0X0", "0XFFu8", "0X1E", "0X1e3", "0Xf32", "0Xf64u16", "0Xdead_f32f64f16", "0X7fi8",
+        "0b1111111111111111111111111111111111111111111111111111111111111111",
+        "0o777777777777777777777", "0O1777777777777777777777", "0Xffffffffffffffffu64",
+    ]
+    for text in ok {
+        let ts = lex_ok(text)?
+        assert ts.len() == 2
+        assert ts[0].kind is.Number
+        assert token_text(text, ts[0]) == text
+    }
+    let bad: Vec<str> = [
+        "0b", "0B", "0o", "0O", "0X", "0b_1", "0B_1", "0o_7", "0O_7", "0X_1",
+        "0b2", "0b12", "0B12", "0o8", "0o78", "0O78", "0Xg",
+        "0b10f32", "0o7f64", "0b10e1", "0o7e1", "0b10f16",
+        "0b10000000i8", "0o200i8", "0X80i8", "0b1_0000_0000u8", "0o400u8",
+        "0b10000000000000000000000000000000000000000000000000000000000000000",
+        "0o2000000000000000000000", "0X10000000000000000",
+    ]
+    for text in bad {
+        assert lex_error_at(text) == 0
+    }
+    let bad_at: Vec<(str, u64)> = [
+        ("0b1_", 3), ("0B1_", 3), ("0o7_", 3), ("0O7_", 3), ("0X1_", 3),
+        ("0b1_u8", 3), ("0o7_u8", 3), ("0X1_u8", 3),
+        ("-0b", 1), ("-0o", 1), ("-0X", 1), ("-0b1000_0001i8", 1), ("-0o201i8", 1), ("-0X81i8", 1),
+    ]
+    for (text, at) in bad_at {
+        assert lex_error_at(text) == at
+    }
+}
+
+test "signed minimum keeps its sign and number as separate tokens" {
+    let cases: Vec<(str, str)> = [
+        ("-128i8", "128i8"), ("-0x80i8", "0x80i8"), ("-9223372036854775808i64", "9223372036854775808i64"),
+    ]
+    for (src, number_text) in cases {
+        let ts = lex_ok(src)?
+        assert ts.len() == 3
+        assert ts[0].kind is.Punct
+        assert token_text(src, ts[0]) == "-"
+        assert ts[1].kind is.Number
+        assert token_text(src, ts[1]) == number_text
+    }
+    for src in [
+        "-0B1000_0000i8", "-0o200i8", "-0O200i8",
+        "-0b1000000000000000000000000000000000000000000000000000000000000000i64",
+        "-0o1000000000000000000000i64", "-0X8000000000000000i64",
+    ] {
+        let ts = lex_ok(src)?
+        assert ts.len() == 3
+        assert ts[0].kind is.Punct
+        assert token_text(src, ts[0]) == "-"
+        assert ts[1].kind is.Number
+    }
+    assert lex_error_at("128i8") == 0
+    assert lex_error_at("-129i8") == 1
+    assert lex_error_at("-0b1000_0001i8") == 1
+    assert lex_error_at("-128Z") == 1
+    assert lex_error_at("-128_i8") == 4
+}
+
+test "BOM after a numeric literal reports the BOM offset" {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    let cases: Vec<(str, u64)> = [
+        ("1${bom}", 1), ("1u32${bom}", 4), ("1.0${bom}", 3),
+        ("1.0f32${bom}", 6), ("0x1${bom}", 3), ("0x${bom}", 2),
+        ("1_${bom}", 2), ("1e${bom}", 2), ("1e+${bom}", 3),
+    ]
+    for (src, at) in cases {
+        assert lex_error_at(src) == at
+        assert lex_error_message(src).contains("BOM")
+    }
+}
+
+test "member-dot tuple index does not consume a fraction" {
+    let src = "pair.0"
+    let ts = lex_ok(src)?
+    assert ts.len() == 4
+    assert token_text(src, ts[0]) == "pair"
+    assert token_text(src, ts[1]) == "."
+    assert ts[2].kind is.Number
+    assert token_text(src, ts[2]) == "0"
+}
+
+test "raw strings and raw identifiers share the r prefix safely" {
+    let src = "r r\"\" r\"a\\n\" r#\"\"# r#\"a\"b\"# r##\"x\"#y\"## r#let r_id \"plain\""
+    let ts = lex_ok(src)?
+    let texts: Vec<str> = ["r", "r\"\"", "r\"a\\n\"", "r#\"\"#", "r#\"a\"b\"#", "r##\"x\"#y\"##", "r#let", "r_id", "\"plain\"", ""]
+    assert ts.len() == texts.len()
+    for i in 0..texts.len() {
+        assert token_text(src, ts[i]) == texts[i]
+    }
+    assert ts[0].kind is.Word
+    assert ts[1].kind is.String
+    assert ts[6].kind is.Word
+    assert ts[7].kind is.Word
+    assert ts[8].kind is.String
+    assert lex_ok("r#_x")?[0].kind is.Word
+    assert token_text("r#_x", lex_ok("r#_x")?[0]) == "r#_x"
+    assert lex_error_at("r#") == 1
+    assert lex_error_at("r#1") == 1
+    assert lex_error_at("r##") == 1
+    assert lex_error_at("r##let") == 1
+    assert lex_error_at("r#\"a\"##") == 6
+    assert lex_error_at("x r\"abc") == 2
+    assert lex_error_at("r#\"abc") == 0
+    assert lex_error_at("r#\"abc\"") == 0
+    assert lex_error_at("x r##\"abc\"#") == 2
+}
+
+test "tagged strings are a word followed by an adjacent string token" {
+    let src = "sql\"SELECT 1\""
+    let ts = lex_ok(src)?
+    assert ts.len() == 3
+    assert ts[0].kind is.Word
+    assert token_text(src, ts[0]) == "sql"
+    assert ts[1].kind is.String
+    assert token_text(src, ts[1]) == "\"SELECT 1\""
+    assert ts[0].hi == ts[1].lo
+
+    let dotted = "http.html\"\"\"\n    <p>x</p>\n    \"\"\""
+    let td = lex_ok(dotted)?
+    assert td.len() == 5
+    assert token_text(dotted, td[0]) == "http"
+    assert token_text(dotted, td[1]) == "."
+    assert token_text(dotted, td[2]) == "html"
+    assert td[3].kind is.String
+    assert td[2].hi == td[3].lo
+
+    let spaced = "sql \"hi\""
+    let sp = lex_ok(spaced)?
+    assert sp.len() == 3
+    assert sp[0].hi < sp[1].lo
+}
+
+test "NUL bytes are refused outside literals/comments and accepted in comments" {
+    let nul = std.text.from_scalar(0u32)
+    assert lex_error_at(nul) == 0
+    assert lex_error_at("let${nul}") == 3
+    assert lex_error_at("ab ${nul}cd") == 3
+    assert lex_error_message("ab ${nul}cd").contains("unrecognized")
+
+    let line_comment = "// a${nul}b"
+    let lt = lex_ok(line_comment)?
+    assert lt.len() == 2
+    assert lt[0].kind is.Comment
+    assert token_text(line_comment, lt[0]) == line_comment
+
+    let doc = "/// a${nul}b"
+    let dt = lex_ok(doc)?
+    assert dt[0].kind is.Comment
+    assert token_text(doc, dt[0]) == doc
+
+    let shebang = "#!/usr/bin/env blood${nul}\nfn f() {}"
+    let st = lex_ok(shebang)?
+    assert st[0].kind is.Shebang
+    assert token_text(shebang, st[0]) == "#!/usr/bin/env blood${nul}"
+}
+
+test "U+FEFF inside strings, chars, comments, and doc comments is accepted" {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    let src = "/// ${bom}doc\n// ${bom}comment\nfn f() { let s = \"${bom}\"; let c = '${bom}' }\n"
+    let ts = lex_ok(src)?
+    assert ts[0].kind is.Comment
+    assert ts[1].kind is.Comment
+    let saw_string = false
+    let saw_char = false
+    for t in ts {
+        if t.kind is.String { saw_string = true }
+        if t.kind is.Char { saw_char = true }
+    }
+    assert saw_string
+    assert saw_char
+}
+
+test "shebang at EOF without a trailing newline lexes" {
+    let src = "#!/usr/bin/env blood"
+    let ts = lex_ok(src)?
+    assert ts.len() == 2
+    assert ts[0].kind is.Shebang
+    assert token_text(src, ts[0]) == src
+    assert ts[1].kind is.Eof
+    assert ts[1].lo == src.len()
+}
+
+test "compound assignments split and longest-match boundaries stay separate" {
+    assert_lex_texts("+=", ["+", "=", ""])?
+    assert_lex_texts("-=", ["-", "=", ""])?
+    assert_lex_texts("*=", ["*", "=", ""])?
+    assert_lex_texts("/=", ["/", "=", ""])?
+    assert_lex_texts("%=", ["%", "=", ""])?
+    assert_lex_texts("|=", ["|", "=", ""])?
+    assert_lex_texts("&=", ["&", "=", ""])?
+    assert_lex_texts("^=", ["^", "=", ""])?
+    assert_lex_texts("<<=", ["<<", "=", ""])?
+    assert_lex_texts(">>=", [">>", "=", ""])?
+    assert_lex_texts("....", ["...", ".", ""])?
+    assert_lex_texts("==>", ["==", ">", ""])?
+}
+
+test "doc comments reset signed-minimum context but line comments do not" {
+    assert lex_error_at("-/// doc\n128i8") == 9
+    assert lex_error_at("-//// doc\n128i8") == 10
+    let src = "-// note\n128i8"
+    let ts = lex_ok(src)?
+    assert ts.len() == 4
+    assert ts[0].kind is.Punct
+    assert token_text(src, ts[0]) == "-"
+    assert ts[1].kind is.Comment
+    assert token_text(src, ts[1]) == "// note"
+    assert ts[2].kind is.Number
+    assert token_text(src, ts[2]) == "128i8"
+    assert ts[3].kind is.Eof
+}
+
+test "shared keyword table matches the reference families" {
+    let keyword: Vec<str> = [
+        "namespace", "priv", "fn", "struct", "enum", "const", "test", "requires", "ensures",
+        "view", "mut", "move", "let", "if", "else", "match", "loop", "for", "recur", "continue",
+        "while", "return", "break", "region", "self", "Self", "true", "false",
+    ]
+    let expr_head: Vec<str> = [
+        "assert", "fail", "try", "provide", "scope", "fork", "all", "race", "quote",
+        "race_ok", "with_timeout",
+    ]
+    let type_head: Vec<str> = ["dyn", "buf", "simd", "String", "Substring"]
+    let context: Vec<str> = [
+        "is", "as", "in", "where", "from", "needs", "fails", "catch", "extern", "service",
+        "layer", "bundle", "default", "trait", "impl", "type", "linear", "defer", "copy",
+        "errdefer", "shareable", "pub", "prop",
+    ]
+    assert keyword.len() == 28
+    assert expr_head.len() == 11
+    assert type_head.len() == 5
+    assert context.len() == 23
+    assert KEYWORDS.len() == 67
+    for k in keyword {
+        assert is_keyword(k)
+    }
+    for k in expr_head {
+        assert is_keyword(k)
+    }
+    for k in type_head {
+        assert is_keyword(k)
+    }
+    for k in context {
+        assert is_keyword(k)
+    }
+    assert !is_keyword("foo")
+    assert !is_keyword("_")
+}
+
+test "shared punctuation table matches the reference table" {
+    let expected: Vec<str> = [
+        "@", "$", "?", "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "=", "<", ">",
+        "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "..", "...", "->", "=>", "==", "!=",
+        "<=", ">=", "<<", ">>", "&&", "||", "??",
+    ]
+    assert expected.len() == 39
+    assert PUNCT_SPELLINGS.len() == 39
+    for p in expected {
+        let found = false
+        for s in PUNCT_SPELLINGS {
+            if s == p { found = true }
+        }
+        assert found
+    }
+    for p in PUNCT_SPELLINGS {
+        let ts = lex_ok(p)?
+        assert ts.len() == 2
+        assert ts[0].kind is.Punct
+        assert token_text(p, ts[0]) == p
+    }
+}

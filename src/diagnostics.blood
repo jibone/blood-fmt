@@ -1,0 +1,84 @@
+/// Diagnostic formatting helpers for `blood-fmt`.
+namespace blood_fmt
+
+/// 1-based line and Unicode-scalar column of a byte offset in source text.
+@derive(Eq, Copy)
+pub struct SourcePosition {
+    pub line: u64,
+    pub column: u64,
+}
+
+/// Format a usage error: one `blood-fmt:` line followed by the synopsis.
+/// The result has no trailing newline; callers print it with `eprintln`.
+pub fn usage_error(message: str) -> str {
+    "blood-fmt: $message\n${synopsis()}"
+}
+
+/// Format a source-located diagnostic (`blood-fmt: <path>:<line>:<column>: <message>`).
+pub fn format_located(path: view str, line: u64, column: u64, message: view str) -> str {
+    "blood-fmt: ${path}:${line}:${column}: ${message}"
+}
+
+/// Format a location-less diagnostic (`blood-fmt: <path>: <message>`).
+pub fn format_diagnostic(path: view str, message: view str) -> str {
+    "blood-fmt: ${path}: ${message}"
+}
+
+/// Format an internal post-format verification failure.
+pub fn format_internal(path: view str, detail: view str) -> str {
+    "blood-fmt: ${path}: internal formatting error: ${detail}"
+}
+
+/// Format invalid UTF-8 input or argument path.
+pub fn format_invalid_utf8(path: view str) -> str {
+    "blood-fmt: ${path}: invalid UTF-8"
+}
+
+/// Format an I/O error for `path` using the standard `IoKind` message.
+pub fn format_io_diagnostic(path: view str, kind: std.sys.IoKind) -> str {
+    format_diagnostic(path, "$kind")
+}
+
+/// Render a `FormatError` for `path`: located for source errors, internal
+/// error shape for post-format verification failures.
+pub fn format_format_error(path: view str, src: str, err: FormatError) -> str {
+    match err {
+        FormatError.Source { at, message } => {
+            let pos = source_position(src, at)
+            format_located(path, pos.line, pos.column, message)
+        },
+        FormatError.Internal { detail } => format_internal(path, detail),
+    }
+}
+
+/// Compute the 1-based line and Unicode-scalar column for byte `offset` in
+/// `src`. Line breaks are `\r\n`, `\n`, or lone `\r`; each counts once.
+pub fn source_position(src: str, offset: u64) -> SourcePosition {
+    let bytes: [u8] = src
+    let limit = if offset > bytes.len { bytes.len } else { offset }
+    let line = 1u64
+    let column = 1u64
+    let i = 0u64
+    while i < limit {
+        let b = bytes[i]
+        if b == '\r' {
+            if i + 1u64 < limit && bytes[i + 1u64] == '\n' {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            line = line + 1u64
+            column = 1u64
+        } else if b == '\n' {
+            i = i + 1u64
+            line = line + 1u64
+            column = 1u64
+        } else {
+            if (b & 0xC0u8) != 0x80u8 {
+                column = column + 1u64
+            }
+            i = i + 1u64
+        }
+    }
+    SourcePosition { line: line, column: column }
+}

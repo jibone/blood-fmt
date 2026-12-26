@@ -1,0 +1,300 @@
+namespace blood_fmt
+
+fn spacing_tokens(src: str) -> Vec<Token> fails { LexError } {
+    let all = lex(src)?
+    let out: Vec<Token> = Vec.new()
+    for tok in all {
+        if !(tok.kind is.Eof) {
+            out.push(tok)
+        }
+    }
+    out
+}
+
+/// Space decision for the gap between token `prev_i` and token `prev_i + 1`,
+/// using the surrounding same-line tokens for context when present.
+fn gap_at(src: str, prev_i: u64, gap_had_space: bool) -> bool fails { LexError } {
+    let toks = spacing_tokens(src)?
+    let pp: Option<Token> = if prev_i > 0 {
+            .Some(toks[prev_i - 1])
+    } else {
+            .None
+    }
+    let nn: Option<Token> = if prev_i + 2 < toks.len() {
+            .Some(toks[prev_i + 2])
+    } else {
+            .None
+    }
+    space_between(src, toks[prev_i], toks[prev_i + 1], pp, nn, gap_had_space)
+}
+
+priv fn assert_gap(src: str, prev_i: u64, want: bool, gap_had_space: bool) fails { LexError } {
+    assert gap_at(src, prev_i, gap_had_space)? == want
+}
+
+fn merge_pair(src: str) -> bool fails { LexError } {
+    let toks = spacing_tokens(src)?
+    assert toks.len() == 2
+    would_merge(src, toks[0], toks[1])
+}
+
+test "spacing before paren and bracket follows the shared keyword table" {
+    for kw in KEYWORDS {
+        let paren_src = "${kw}("
+        let paren_toks = spacing_tokens(paren_src)?
+        assert paren_toks.len() == 2
+        assert space_between(paren_src, paren_toks[0], paren_toks[1],.None,.None, false)
+
+        let bracket_src = "${kw}["
+        let bracket_toks = spacing_tokens(bracket_src)?
+        assert bracket_toks.len() == 2
+        assert space_between(bracket_src, bracket_toks[0], bracket_toks[1],.None,.None, false)
+    }
+
+    assert_gap("foo(", 0, false, false)?
+    assert_gap("foo[", 0, false, false)?
+    assert_gap("r#let(", 0, false, false)?
+    assert_gap("f()(", 2, false, false)?
+    assert_gap("f()[", 2, false, false)?
+    assert_gap("foo?(", 1, false, false)?
+    assert_gap("foo?[", 1, false, false)?
+    assert_gap("if (", 0, true, false)?
+    assert_gap("if [", 0, true, false)?
+}
+
+test "binary and assignment operators get one space on both sides" {
+    for op in BINARY_OPERATORS {
+        let src = "a ${op} b"
+        let toks = spacing_tokens(src)?
+        assert toks.len() == 3
+        assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), true)
+        assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, true)
+        if toks[1].kind is.Punct
+            && (token_text(src, toks[1]) == "<" || token_text(src, toks[1]) == ">"
+            || token_text(src, toks[1]) == ">>" || token_text(src, toks[1]) == "|") {
+            // Ambiguous tokens preserve whitespace absence too.
+            assert !space_between(src, toks[0], toks[1],.None,.Some(toks[2]), false)
+            assert !space_between(src, toks[1], toks[2],.Some(toks[0]),.None, false)
+        } else {
+            assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), false)
+            assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, false)
+        }
+    }
+}
+
+test "ambiguous angle and pipe tokens preserve whitespace on each side" {
+    let generic = "Vec<T>"
+    let toks = spacing_tokens(generic)?
+    assert toks.len() == 4
+    for i in 0..3u64 {
+        assert !gap_at(generic, i, false)?
+        assert gap_at(generic, i, true)?
+    }
+
+    assert_gap("a < b", 0, true, true)?
+    assert_gap("a < b", 1, true, true)?
+    assert_gap("a < b", 0, false, false)?
+    assert_gap("a < b", 1, false, false)?
+    assert_gap("a|b", 1, false, false)?
+    assert_gap("a||b", 0, true, false)?
+    assert_gap("a||b", 1, true, false)?
+    assert_gap("a>>b", 0, false, false)?
+    assert_gap("a>>b", 1, false, false)?
+}
+
+test "unary and binary minus are classified from the previous token" {
+    assert_gap("-1", 0, false, false)?
+    assert_gap("-1", 0, false, true)?
+    assert_gap("(-1)", 0, false, false)?
+    assert_gap("(-1)", 1, false, false)?
+    assert_gap("a - 1", 0, true, true)?
+    assert_gap("a - 1", 1, true, true)?
+    assert_gap("a - -1", 0, true, true)?
+    assert_gap("a - -1", 1, true, true)?
+    assert_gap("a - -1", 2, false, false)?
+    assert_gap("return -1", 0, true, true)?
+    assert_gap("return -1", 1, false, false)?
+    assert_gap("r#let -1", 1, true, true)?
+    assert_gap("x -1", 1, true, true)?
+    assert_gap("= -1", 0, true, true)?
+    assert_gap("= -1", 1, false, false)?
+    assert_gap(", -1", 0, true, true)?
+    assert_gap(", -1", 1, false, false)?
+    assert_gap(": -1", 0, true, true)?
+    assert_gap(": -1", 1, false, false)?
+    assert_gap("=> -1", 0, true, true)?
+    assert_gap("=> -1", 1, false, false)?
+    assert_gap("-> -1", 0, true, true)?
+    assert_gap("-> -1", 1, false, false)?
+    assert_gap("if -1", 0, true, true)?
+    assert_gap("if -1", 1, false, false)?
+    assert_gap("!-1", 0, false, false)?
+    assert_gap("!-1", 1, false, false)?
+    assert_gap("~-1", 0, false, false)?
+    assert_gap("~-1", 1, false, false)?
+    assert_gap("0..-1", 0, false, false)?
+    assert_gap("0..-1", 1, false, false)?
+    assert_gap("0..-1", 2, false, false)?
+    assert_gap("0...-1", 0, false, false)?
+    assert_gap("0...-1", 1, false, false)?
+    assert_gap("0...-1", 2, false, false)?
+    assert_gap("{ -1 }", 0, true, false)?
+    assert_gap("{ -1 }", 1, false, false)?
+    assert_gap("[ -1 ]", 0, false, false)?
+    assert_gap("[ -1 ]", 1, false, false)?
+}
+
+test "unary prefix operators bind directly to their operand" {
+    assert_gap("!x", 0, false, false)?
+    assert_gap("~x", 0, false, false)?
+    assert_gap("if !x", 0, true, true)?
+    assert_gap("if !x", 1, false, false)?
+    assert_gap("(!x)", 0, false, false)?
+    assert_gap("(!x)", 1, false, false)?
+    assert_gap("a ~ b", 0, true, true)?
+    assert_gap("a ~ b", 1, false, true)?
+}
+
+test "number dot number preserves gaps to avoid numeric merge" {
+    let src = "1 . 5"
+    let toks = spacing_tokens(src)?
+    assert toks.len() == 3
+    assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), true)
+    assert !space_between(src, toks[0], toks[1],.None,.Some(toks[2]), false)
+    assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, true)
+    assert !space_between(src, toks[1], toks[2],.Some(toks[0]),.None, false)
+
+    assert_gap("1 . 5", 0, true, true)?
+    assert_gap("1 . 5", 0, false, false)?
+    assert_gap("1 . 5", 1, true, true)?
+    assert_gap("1 . 5", 1, false, false)?
+    assert_gap("1.foo", 0, false, false)?
+    assert_gap("1.foo", 1, false, false)?
+    assert_gap("pair.0", 1, false, false)?
+}
+
+test "punctuation table entries have expected left and right spacing" {
+    assert PUNCT_SPELLINGS.len() == 39
+    // Order matches PUNCT_SPELLINGS: @ $ ? ( ) { } [ ] , ; : . = < > + - * / % & | ^ ! ~ .. ... -> => == != <= >= << >> && || ??
+    let expected_before: [bool; 39] = [
+        true, true, false, false, false, true, true, false, false,
+        false, false, false, false, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, false, false, true, true, true, true,
+        true, true, true, true, true, true, true,
+    ]
+    let expected_after: [bool; 39] = [
+        false, false, true, false, true, true, true, false, true,
+        true, true, true, false, true, true, true, true, true, true, true,
+        true, true, true, true, false, false, false, false, true, true, true, true,
+        true, true, true, true, true, true, true,
+    ]
+    for i in 0..PUNCT_SPELLINGS.len() {
+        let spelling = PUNCT_SPELLINGS[i]
+        let src = "a ${spelling} b"
+        let toks = spacing_tokens(src)?
+        assert toks.len() == 3
+        assert space_between(src, toks[0], toks[1],.None,.Some(toks[2]), true)
+            == expected_before[i]
+        assert space_between(src, toks[1], toks[2],.Some(toks[0]),.None, true)
+            == expected_after[i]
+    }
+}
+
+test "punctuation, delimiters, attributes, and holes bind as specified" {
+    assert_gap("a , b", 0, false, false)?
+    assert_gap("a , b", 1, true, true)?
+    assert_gap("a ; b", 0, false, false)?
+    assert_gap("a ; b", 1, true, true)?
+    assert_gap("a : b", 0, false, false)?
+    assert_gap("a : b", 1, true, true)?
+    assert_gap("a ?", 0, false, false)?
+    assert_gap("a ? b", 0, false, false)?
+    assert_gap("a ? b", 1, true, true)?
+
+    assert_gap("f(a)", 0, false, false)?
+    assert_gap("f(a)", 1, false, false)?
+    assert_gap("f(a)", 2, false, false)?
+    assert_gap("a[0]", 0, false, false)?
+    assert_gap("a[0]", 1, false, false)?
+    assert_gap("a[0]", 2, false, false)?
+    assert_gap("a . b", 0, false, false)?
+    assert_gap("a . b", 1, false, false)?
+    assert_gap("a .. b", 0, false, false)?
+    assert_gap("a .. b", 1, false, false)?
+    assert_gap("a ... b", 0, false, false)?
+    assert_gap("a ... b", 1, false, false)?
+
+    assert_gap("@derive(x)", 0, false, false)?
+    assert_gap("@derive(x)", 1, false, false)?
+    assert_gap("@derive(x)", 2, false, false)?
+    assert_gap("@derive(x)", 3, false, false)?
+    assert_gap(r#"$name"#, 0, false, false)?
+    assert_gap(r#"$(x)"#, 0, false, false)?
+    assert_gap(r#"$(x)"#, 1, false, false)?
+    assert_gap(r#"$(x)"#, 2, false, false)?
+    assert_gap("foo ? [ x ]", 0, false, false)?
+    assert_gap("foo ? [ x ]", 1, false, false)?
+    assert_gap("foo ? [ x ]", 2, false, false)?
+    assert_gap("foo ? [ x ]", 3, false, false)?
+}
+
+test "brace spacing distinguishes empty, inline, and following contexts" {
+    assert_gap("{}", 0, false, false)?
+    assert_gap("{}", 0, false, true)?
+    assert_gap("{ x }", 0, true, true)?
+    assert_gap("{ x }", 1, true, true)?
+    assert_gap("foo { x }", 0, true, true)?
+    assert_gap("foo { x }", 1, true, true)?
+    assert_gap("foo { x }", 2, true, true)?
+    assert_gap("({ x })", 0, false, false)?
+    assert_gap("({ x })", 1, true, true)?
+    assert_gap("({ x })", 2, true, true)?
+    assert_gap("({ x })", 3, false, false)?
+    assert_gap("foo.{ x }", 0, false, false)?
+    assert_gap("foo.{ x }", 1, false, false)?
+    assert_gap("foo.{ x }", 2, true, true)?
+    assert_gap("@{ x }", 0, false, false)?
+    assert_gap(r#"${ x }"#, 0, false, false)?
+    assert_gap("[ x ]", 0, false, false)?
+    assert_gap("[ x ]", 1, false, false)?
+    assert_gap("{ { x } }", 0, true, true)?
+    assert_gap("{ { x } }", 1, true, true)?
+    assert_gap("{ { x } }", 2, true, true)?
+    assert_gap("{ { x } }", 3, true, true)?
+    assert_gap("= { x }", 0, true, true)?
+    assert_gap("= { x }", 1, true, true)?
+    assert_gap("= { x }", 2, true, true)?
+    assert_gap("f(){x}", 0, false, false)?
+    assert_gap("f(){x}", 1, false, false)?
+    assert_gap("f(){x}", 2, true, true)?
+    assert_gap("f(){x}", 3, true, true)?
+    assert_gap("f(){x}", 4, true, true)?
+}
+
+test "tagged string adjacency preserves only the original gap" {
+    assert_gap("tag\"hi\"", 0, false, false)?
+    assert_gap("tag\"hi\"", 0, true, true)?
+    assert_gap("foo.bar\"hi\"", 2, false, false)?
+    assert_gap("foo.bar\"hi\"", 2, true, true)?
+    assert_gap("tag \"hi\"", 0, true, true)?
+    assert_gap("b \"hi\"", 0, true, true)?
+    assert_gap("r \"hi\"", 0, true, true)?
+}
+
+test "merge hazards force a separating space" {
+    let hazards: [str; 21] = [
+        "a b", "a 1", "1 a", "1 2",
+        "/ /", "/ *", "- >", ". ..",
+        ".. .", ". .", "< <", "< =",
+        "> >", "> =", "= =", "= >",
+        "! =", "& &", "| |", "? ?", ": :",
+    ]
+    for src in hazards {
+        assert merge_pair(src)?
+    }
+
+    let safe: [str; 7] = ["a +", "+ a", "a .", "/ a", "- a", "a <", "a :"]
+    for src in safe {
+        assert !merge_pair(src)?
+    }
+}

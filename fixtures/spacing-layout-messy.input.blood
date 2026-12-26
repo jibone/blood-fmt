@@ -1,0 +1,43 @@
+namespace messy
+
+
+/// A documented point.   
+@derive (Copy, std.Eq)
+pub struct Point {x:i64,y:i64}
+
+@derive(Copy)
+pub enum Shape {
+Circle { r: u64 },
+Rect {w:u64,h:u64},
+Empty,
+}
+
+@inline
+pub fn area (s: Shape) -> u64 {
+match s {
+.Circle(r) => 3 * r * r,
+.Rect { w, h } => w * h,
+.Empty => 0,
+}
+}
+
+pub fn build (name: str) -> Point {
+Point {x: 1,y: 2}
+}
+
+pub fn evens (move v: Vec<u64>) -> Vec<u64> {
+v.retain { x => x % 2 == 0 }
+v
+}
+
+pub fn shout (line: [u8], mut out: std.bytes.Bytes) {
+for i in 0..line.len() {
+let c = line[i]
+out.push_byte(if c >= 'a' && c <= 'z' { c - 32 } else { c })
+}
+out.push_byte('\n')
+}
+
+test "closure block argument" {
+assert std.bytes.filter_str("hi\r\nyo") { s, mut o => std.bytes.each_line(s, mut o) { ln, mut out => shout(ln, mut out) } }? == "HI\nYO\n"
+}

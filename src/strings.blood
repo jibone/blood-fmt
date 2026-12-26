@@ -1,0 +1,427 @@
+/// String, raw-string, block-string, byte-string, C-string, and character scanning.
+///
+/// Ported (extent + validation only) from the reference checkout's
+/// `compiler/syntax/parse/string/scan.blood`. Decoding into frame pieces is not
+/// needed by the formatter, so literals stay opaque token spans.
+namespace blood_fmt
+
+priv const MAX_HOLE_DEPTH: u32 = 128u32
+
+priv fn string_name_start(b: u8) -> bool {
+    b == '_' || std.text.is_ascii_alpha(b)
+}
+
+priv fn string_name_end(bytes: [u8], from: u64) -> u64 {
+    let n: u64 = bytes.len()
+    let j = from
+    while j < n && is_ascii_word(bytes[j]) {
+        j = j + 1
+    }
+    j
+}
+
+priv fn string_indent_end(s: str, lo: u64) -> u64 {
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    let i = lo
+    while i < n && (bytes[i] == ' ' || bytes[i] == '\t') {
+        i = i + 1
+    }
+    i
+}
+
+priv fn string_break_end(s: str, i: u64) -> u64 {
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    if i >= n { i }
+    else if bytes[i] == '\r' {
+        if i + 1 < n && bytes[i + 1] == '\n' { i + 2 } else { i + 1 }
+    } else if bytes[i] == '\n' { i + 1 }
+    else { i }
+}
+
+/// One hex digit of an escape, either case.
+priv fn string_hex(b: u8, esc: u64) -> u32 fails { LexError } {
+    let d = digit_value(b)
+    if d >= 16u8 {
+        fail lex_error(esc, "expected hexadecimal escape")
+    }
+    d.to_u32()
+}
+
+/// Shared escape scan for strings and characters, starting at the backslash.
+priv fn string_escape(s: str, i: u64) -> (u64, u32) fails { LexError } {
+    let bytes: [u8] = s
+    string_escape_bytes(bytes, i)?
+}
+
+priv fn string_escape_bytes(bytes: [u8], i: u64) -> (u64, u32) fails { LexError } {
+    let n: u64 = bytes.len()
+    if i >= n || n - i < 2 {
+        fail lex_error(i, "unfinished escape")
+    }
+    let b = bytes[i + 1]
+    if b == 'x' {
+        if n - i < 4 {
+            fail lex_error(i, "expected two hex digits")
+        }
+        let nval: u32 = string_hex(bytes[i + 2], i)? * 16u32 + string_hex(bytes[i + 3], i)?
+        if nval > 127u32 {
+            fail lex_error(i, "hex escape must be ASCII")
+        }
+        (i + 4, nval)
+    } else if b == 'u' {
+        if n - i < 3 || bytes[i + 2] != '{' {
+            fail lex_error(i, "expected braced Unicode scalar")
+        }
+        let digits = if n - i > 3 && bytes[i + 3] == '+' { i + 4 } else { i + 3 }
+        loop (j: u64 = digits, acc: u32 = 0u32) {
+            if j == n {
+                fail lex_error(i, "unfinished Unicode escape")
+            }
+            if bytes[j] == '}' {
+                if j == digits || (acc >= 55296u32 && acc <= 57343u32) {
+                    fail lex_error(i, "invalid Unicode scalar")
+                }
+                break (j + 1, acc)
+            } else {
+                let d: u32 = string_hex(bytes[j], i)?
+                if acc > 69631u32 {
+                    fail lex_error(i, "Unicode scalar out of range")
+                }
+                let next: u32 = acc * 16u32 + d
+                if next > 1114111u32 {
+                    fail lex_error(i, "Unicode scalar out of range")
+                }
+                continue (j + 1, next)
+            }
+        }
+    } else {
+        let value: u32 = match b {
+            '"' | '\'' | '\\' => b.to_u32(),
+            'n' => 10u32,
+            'r' => 13u32,
+            't' => 9u32,
+            '0' => 0u32,
+            '$' => fail lex_error(i, "backslash-dollar is not an escape: write a doubled dollar sign for a literal dollar"),
+            _ => fail lex_error(i, "unknown literal escape"),
+        }
+        (i + 2, value)
+    }
+}
+
+priv fn string_char_end(s: str, lo: u64) -> u64 fails { LexError } {
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    let i = lo + 1
+    if i >= n || bytes[i] == '\'' || bytes[i] == '\n' || bytes[i] == '\r' {
+        fail lex_error(lo, "expected one character")
+    }
+    let b = bytes[i]
+    let end: u64 = if b == '\\' {
+        let (hi, _) = string_escape(s, i)?
+        hi
+    } else if b < 128 {
+        i + 1
+    } else {
+        let width = try { std.bytes.utf8_step(bytes, i)? } catch {
+            std.Malformed { at: _ } => fail lex_error(i, "invalid UTF-8 byte sequence")
+        }
+        i + width
+    }
+    if end >= n || bytes[end] != '\'' {
+        fail lex_error(lo, "expected one character and closing quote")
+    }
+    end + 1
+}
+
+/// Scan an interpolation hole `${...}` starting at its `$` byte, returning the
+/// index of the closing `}`. Nested literals/braces are skipped; comments and
+/// backslash escapes inside holes are refused like the reference parser.
+priv fn string_hole_end_depth(s: str, open: u64, hole_depth: u32) -> u64 fails { LexError } {
+    if hole_depth >= MAX_HOLE_DEPTH {
+        fail lex_error(open, "string interpolation nesting exceeds maximum parser depth")
+    }
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    loop (i: u64 = open + 2, depth: u64 = 0) {
+        if i == n {
+            fail lex_error(open, "unterminated interpolation hole")
+        }
+        let b = bytes[i]
+        if b == 'r' && i + 2 < n && bytes[i + 1] == '#' && (i == open + 2 || !is_word_byte(bytes[i - 1])) {
+            let c2 = bytes[i + 2]
+            if (is_ascii_word(c2) && (c2 < '0' || c2 > '9')) || c2 >= 128 {
+                continue (ascii_word_end(bytes, i + 2)?, depth)
+            }
+        }
+        if b == 'b' && i + 1 < n && bytes[i + 1] == '"' && (i == open + 2 || !is_word_byte(bytes[i - 1])) {
+            continue (bytes_scan_end(bytes, i)?, depth)
+        } else if b == 'c' && i + 1 < n && bytes[i + 1] == '"' && (i == open + 2 || !is_word_byte(bytes[i - 1])) {
+            continue (cstr_scan_end(bytes, i)?, depth)
+        } else if b == 'r' && (i == open + 2 || !is_word_byte(bytes[i - 1])) && raw_string_quote(bytes, i) != 0 {
+            continue (raw_string_scan_end(bytes, i)?, depth)
+        } else if b == '"' || b == '\'' {
+            continue (string_token_end_depth(s, i, b, hole_depth + 1)?, depth)
+        } else if b == '\\' {
+            let msg: str = if i + 1 < n && (bytes[i + 1] == '"' || bytes[i + 1] == '\'') {
+                "do not escape quotes inside a braced interpolation hole; write inner literals unescaped"
+            } else {
+                "unexpected backslash in interpolation hole"
+            }
+            fail lex_error(i, msg)
+        } else if b == '{' {
+            continue (i + 1, depth + 1)
+        } else if b == '}' {
+            if depth == 0 { break i } else { continue (i + 1, depth - 1) }
+        } else if b == '/' && i + 1 < n && (bytes[i + 1] == '/' || bytes[i + 1] == '*') {
+            fail lex_error(i, "no comments in an interpolation hole; put the note on its own `//` line")
+        } else {
+            continue (i + 1, depth)
+        }
+    }
+}
+
+priv fn block_string_line_end(s: str, bytes: [u8], lo: u64, opener: u64, hole_depth: u32) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    loop (i: u64 = lo) {
+        if i == n {
+            fail lex_error(opener, "unterminated string")
+        }
+        let b = bytes[i]
+        if b == '\r' || b == '\n' { break i }
+        else if b == '"' && n - i >= 3 && bytes[i + 1] == '"' && bytes[i + 2] == '"' {
+            fail lex_error(i, "block string closer must start a line")
+        } else if b == '\\' {
+            let (hi, _) = string_escape(s, i)?
+            continue (hi)
+        } else if b == '$' && i + 1 < n {
+            let b1 = bytes[i + 1]
+            if b1 == '$' { continue (i + 2) }
+            else if b1 == '{' { continue (string_hole_end_depth(s, i, hole_depth)? + 1) }
+            else if string_name_start(b1) { continue (string_name_end(bytes, i + 2)) }
+            else { continue (i + 1) }
+        } else { continue (i + 1) }
+    }
+}
+
+priv fn block_string_first_line(s: str, lo: u64) -> u64 fails { LexError } {
+    let open = string_indent_end(s, lo + 3)
+    let first = string_break_end(s, open)
+    if first == open {
+        fail lex_error(if open == s.len() { lo } else { open }, "break the line after the opening triple quote: a block string's text starts on the next line")
+    }
+    first
+}
+
+priv fn block_string_scan_end_depth(s: str, bytes: [u8], lo: u64, hole_depth: u32) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    let first = block_string_first_line(s, lo)?
+    let ref_a: u64 = 0
+    let ref_len: u64 = 0
+    let mismatch_at: u64 = std.u64.MAX
+    let min_nonblank: u64 = std.u64.MAX
+    loop (line: u64 = first) {
+        let start = string_indent_end(s, line)
+        if n - start >= 3 && bytes[start] == '"' && bytes[start + 1] == '"' && bytes[start + 2] == '"' {
+            if n - start >= 4 && bytes[start + 3] == '"' {
+                fail lex_error(start + 3, "unexpected fourth closing quote")
+            }
+            let margin = start - line
+            if margin > 0 {
+                let common = if margin < ref_len { margin } else { ref_len }
+                let j: u64 = 0
+                if margin <= min_nonblank && margin <= mismatch_at {
+                    while j < common && bytes[line + j] == bytes[ref_a + j] {
+                        j = j + 1
+                    }
+                }
+                if margin > min_nonblank || margin > mismatch_at || j < common {
+                    let check_line = first
+                    while check_line < line {
+                        let check_start = string_indent_end(s, check_line)
+                        let _ = string_indent_prefix(s, check_line, check_start, line, start)?
+                        let check_eol = block_string_line_end(s, bytes, check_start, lo, hole_depth)?
+                        check_line = string_break_end(s, check_eol)
+                    }
+                }
+            }
+            break start + 3
+        } else {
+            let indent = start - line
+            if string_break_end(s, start) == start && indent < min_nonblank {
+                min_nonblank = indent
+            }
+            let limit = if indent < ref_len { indent } else { ref_len }
+            let diff: u64 = 0
+            while diff < limit && bytes[line + diff] == bytes[ref_a + diff] {
+                diff = diff + 1
+            }
+            if diff < limit {
+                mismatch_at = diff
+                ref_len = diff
+            } else if mismatch_at == std.u64.MAX && indent > ref_len {
+                ref_a = line
+                ref_len = indent
+            }
+            let eol = block_string_line_end(s, bytes, start, lo, hole_depth)?
+            continue (string_break_end(s, eol))
+        }
+    }
+}
+
+priv fn string_scan_end_depth(s: str, bytes: [u8], lo: u64, hole_depth: u32) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    if n - lo >= 3 && bytes[lo + 1] == '"' && bytes[lo + 2] == '"' {
+        return block_string_scan_end_depth(s, bytes, lo, hole_depth)?
+    }
+    loop (i: u64 = lo + 1) {
+        let hit = std.bytes.find_byte3(bytes, i, n, 34u8, 92u8, 36u8)
+        if hit == n {
+            fail lex_error(lo, "unterminated string")
+        }
+        let b = bytes[hit]
+        if b == '"' {
+            break hit + 1
+        } else if b == '\\' {
+            let (hi, _) = string_escape(s, hit)?
+            continue (hi)
+        } else if hit + 1 < n {
+            let b1 = bytes[hit + 1]
+            if b1 == '$' { continue (hit + 2) }
+            else if b1 == '{' { continue (string_hole_end_depth(s, hit, hole_depth)? + 1) }
+            else if string_name_start(b1) { continue (string_name_end(bytes, hit + 2)) }
+            else { continue (hit + 1) }
+        } else { continue (hit + 1) }
+    }
+}
+
+priv fn string_indent_prefix(s: str, a: u64, b: u64, line: u64, start: u64) -> u64 fails { LexError } {
+    let indent = b - a
+    let margin = start - line
+    let common = if indent < margin { indent } else { margin }
+    let j: u64 = 0
+    while j < common {
+        if s.byte(a + j) != s.byte(line + j) {
+            fail lex_error(a, "block string indentation does not match closer")
+        }
+        j = j + 1
+    }
+    if indent >= margin { a + margin }
+    else if string_break_end(s, b) > b { b }
+    else { fail lex_error(a, "block string indentation does not match closer") }
+}
+
+/// Byte index of the opening quote of a raw string (`r"`, `r#"`, ...) at `lo`, or 0.
+priv fn raw_string_quote(bytes: [u8], lo: u64) -> u64 {
+    let n: u64 = bytes.len()
+    if lo >= n || bytes[lo] != 'r' { return 0 }
+    let i = lo + 1
+    while i < n && bytes[i] == '#' {
+        i = i + 1
+    }
+    if i < n && bytes[i] == '"' { i } else { 0 }
+}
+
+/// End of a raw string literal starting at `lo`; no escapes and no interpolation.
+priv fn raw_string_scan_end(bytes: [u8], lo: u64) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    let q = raw_string_quote(bytes, lo)
+    if q == 0 {
+        fail lex_error(lo, "expected a raw string literal")
+    }
+    let hashes = q - lo - 1
+    loop (i: u64 = q + 1) {
+        let hit = std.bytes.find_byte(bytes, i, n, 34u8)
+        if hit == n {
+            fail lex_error(lo, "unterminated raw string")
+        }
+        let k: u64 = 0
+        while k < hashes && hit + 1 + k < n && bytes[hit + 1 + k] == '#' {
+            k = k + 1
+        }
+        if k == hashes { break hit + 1 + hashes } else { continue (hit + 1 + k) }
+    }
+}
+
+/// End of a byte string `b"..."`: ASCII text, `\xNN` and simple escapes only.
+priv fn bytes_scan_end(bytes: [u8], lo: u64) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    if lo >= n || n - lo < 2 || bytes[lo] != 'b' || bytes[lo + 1] != '"' {
+        fail lex_error(lo, "expected a byte string")
+    }
+    if n - lo >= 4 && bytes[lo + 2] == '"' && bytes[lo + 3] == '"' {
+        fail lex_error(lo, "byte strings have no block form")
+    }
+    loop (i: u64 = lo + 2) {
+        if i == n {
+            fail lex_error(lo, "unterminated byte string")
+        }
+        let b = bytes[i]
+        if b == '"' { break i + 1 }
+        else if b >= 128 { fail lex_error(i, "byte strings hold ASCII only; write a byte above 0x7F as a hex escape") }
+        else if b != '\\' { continue (i + 1) }
+        else if i + 1 < n && bytes[i + 1] == 'x' {
+            if n - i < 4 { fail lex_error(i, "expected two hex digits") }
+            let _ = string_hex(bytes[i + 2], i)?
+            let _ = string_hex(bytes[i + 3], i)?
+            continue (i + 4)
+        } else if i + 1 < n && bytes[i + 1] == 'u' {
+            fail lex_error(i, "byte strings have no Unicode escape; write each byte as a hex escape")
+        } else {
+            let (hi, _) = string_escape_bytes(bytes, i)?
+            continue (hi)
+        }
+    }
+}
+
+/// End of a C string `c"..."`: UTF-8 text, standard escapes, no holes, no block form.
+priv fn cstr_scan_end(bytes: [u8], lo: u64) -> u64 fails { LexError } {
+    let n: u64 = bytes.len()
+    if lo >= n || n - lo < 2 || bytes[lo] != 'c' || bytes[lo + 1] != '"' {
+        fail lex_error(lo, "expected a C string literal")
+    }
+    if n - lo >= 4 && bytes[lo + 2] == '"' && bytes[lo + 3] == '"' {
+        fail lex_error(lo, "C string literals have no block form")
+    }
+    loop (i: u64 = lo + 2) {
+        if i == n {
+            fail lex_error(lo, "unterminated C string literal")
+        }
+        let b = bytes[i]
+        if b == '"' { break i + 1 }
+        else if b == 0u8 { fail lex_error(i, "C string literal cannot contain an interior NUL byte") }
+        else if b == '\\' {
+            let (hi, value) = string_escape_bytes(bytes, i)?
+            if value == 0u32 {
+                fail lex_error(i, "C string literal cannot contain an interior NUL byte")
+            }
+            continue (hi)
+        } else if b == '$' && i + 1 < n {
+            let b1 = bytes[i + 1]
+            if b1 == '$' { continue (i + 2) }
+            else if b1 == '{' || string_name_start(b1) {
+                fail lex_error(i, "C string literals cannot contain interpolation holes")
+            } else { continue (i + 1) }
+        } else { continue (i + 1) }
+    }
+}
+
+priv fn string_token_end_depth(src: str, lo: u64, quote_byte: u8, hole_depth: u32) -> u64 fails { LexError } {
+    let bytes: [u8] = src
+    if lo >= bytes.len() || bytes[lo] != quote_byte {
+        fail lex_error(lo, "expected opening quote")
+    }
+    if quote_byte == '\'' {
+        string_char_end(src, lo)?
+    } else if quote_byte == '"' {
+        string_scan_end_depth(src, bytes, lo, hole_depth)?
+    } else {
+        fail lex_error(lo, "expected opening quote")
+    }
+}
+
+/// First byte after a full string/char token whose opening quote is at `lo`.
+priv fn string_token_end(src: str, lo: u64, quote_byte: u8) -> u64 fails { LexError } {
+    string_token_end_depth(src, lo, quote_byte, 0u32)?
+}
