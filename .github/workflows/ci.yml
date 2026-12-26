@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   check:
-    name: blood check and blood test
+    name: check, test, lint, and self-format
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -43,3 +43,19 @@ jobs:
 
       - name: blood test
         run: blood test
+
+      - name: blood lint
+        run: blood lint
+
+      - name: Check stale references
+        run: ./tools/check_stale_refs.sh
+
+      - name: Build release binary
+        run: blood build --release -o "$RUNNER_TEMP/blood-fmt"
+
+      - name: Verify expected fixtures are exercised
+        run: ./tools/check_expected_fixtures.sh "$RUNNER_TEMP/blood-fmt"
+
+      - name: Self-format check
+        run: |
+          "$RUNNER_TEMP/blood-fmt" --check .
