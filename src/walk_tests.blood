@@ -176,3 +176,155 @@ test "walk_paths deduplicates by file identity on disk and keeps the first displ
         assert std.sys.Fs.stat(link)?.kind is std.sys.FileKind.Symlink
     }
 }
+
+test "walk_paths applies root .bloodfmtignore with negation and directory pruning" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/build")?
+        std.sys.Fs.make_dir_all("/r/sub")?
+        walk_write_file("/r/.bloodfmtignore",
+            "# fixture inputs\n*.input.blood\n!keep.input.blood\nbuild/\n!build/keep.blood\n")?
+        walk_write_file("/r/a.input.blood", "")?
+        walk_write_file("/r/keep.input.blood", "")?
+        walk_write_file("/r/a.blood", "")?
+        walk_write_file("/r/build/b.blood", "")?
+        walk_write_file("/r/build/keep.blood", "")?
+        walk_write_file("/r/sub/c.input.blood", "")?
+        walk_write_file("/r/sub/c.blood", "")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(outcome), [
+                "/r/a.blood",
+                "/r/keep.input.blood",
+                "/r/sub/c.blood",
+        ])
+    }
+}
+
+test "walk_paths applies nested .bloodfmtignore files root-to-leaf" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/sub/deep")?
+        std.sys.Fs.make_dir_all("/r/other")?
+        walk_write_file("/r/.bloodfmtignore", "*.blood\n")?
+        walk_write_file("/r/root.blood", "")?
+        walk_write_file("/r/other/x.blood", "")?
+        walk_write_file("/r/sub/.bloodfmtignore", "!keep.blood\n")?
+        walk_write_file("/r/sub/keep.blood", "")?
+        walk_write_file("/r/sub/drop.blood", "")?
+        walk_write_file("/r/sub/deep/.bloodfmtignore", "keep.blood\n")?
+        walk_write_file("/r/sub/deep/keep.blood", "")?
+        walk_write_file("/r/sub/deep/other.blood", "")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(outcome), ["/r/sub/keep.blood"])
+    }
+}
+
+test "walk_paths anchors nested ignore patterns to the ignore file directory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/sub/deep")?
+        walk_write_file("/r/sub/.bloodfmtignore", "/top.blood\n")?
+        walk_write_file("/r/sub/top.blood", "")?
+        walk_write_file("/r/sub/deep/top.blood", "")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(outcome), ["/r/sub/deep/top.blood"])
+    }
+}
+
+test "walk_paths does not load ignore files outside the walked root and explicit files bypass ignores" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/sub/inner")?
+        walk_write_file("/r/.bloodfmtignore", "*.blood\n")?
+        walk_write_file("/r/a.blood", "")?
+        walk_write_file("/r/sub/.bloodfmtignore", "inner/\n")?
+        walk_write_file("/r/sub/b.blood", "")?
+        walk_write_file("/r/sub/inner/c.blood", "")?
+
+        let from_sub = walk_paths(["/r/sub"])
+        assert from_sub.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(from_sub), ["/r/sub/b.blood"])
+
+        let whole = walk_paths(["/r"])
+        assert whole.diagnostics.len() == 0
+        assert walk_paths_of(whole).is_empty()
+
+        let explicit = walk_paths(["/r/a.blood"])
+        assert explicit.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(explicit), ["/r/a.blood"])
+    }
+}
+
+test "walk_paths_with can disable ignore files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/build")?
+        walk_write_file("/r/.bloodfmtignore", "*.blood\nbuild/\n")?
+        walk_write_file("/r/a.blood", "")?
+        walk_write_file("/r/build/b.blood", "")?
+
+        let outcome = walk_paths_with(["/r"], WalkOptions { use_ignore: false })
+        assert outcome.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(outcome), [
+                "/r/a.blood",
+                "/r/build/b.blood",
+        ])
+    }
+}
+
+test "walk_paths reports invalid UTF-8 ignore files and continues" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r")?
+        std.sys.Fs.write("/r/.bloodfmtignore", [0xFFu8, 0xFEu8])?
+        walk_write_file("/r/a.blood", "")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 1
+        assert outcome.diagnostics[0].path == "/r/.bloodfmtignore"
+        assert outcome.diagnostics[0].message == "invalid UTF-8"
+        walk_assert_paths(walk_paths_of(outcome), ["/r/a.blood"])
+    }
+}
+
+test "walk_paths reports unreadable ignore files and continues" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/.bloodfmtignore")?
+        walk_write_file("/r/a.blood", "")?
+
+        let outcome = walk_paths(["/r"])
+        assert outcome.diagnostics.len() == 1
+        assert outcome.diagnostics[0].path == "/r/.bloodfmtignore"
+        assert outcome.diagnostics[0].message == "Is a directory"
+        walk_assert_paths(walk_paths_of(outcome), ["/r/a.blood"])
+    }
+}
+
+test "fixtures ignore protects golden inputs while keeping expected fixtures discoverable" {
+    provide { std.sys.SystemFs } {
+        let outcome = walk_paths(["fixtures"])
+        assert outcome.diagnostics.len() == 0
+        let expected = 0u64
+        for file in outcome.files {
+            assert !file.path.ends_with(".input.blood")
+            if file.path.ends_with(".expected.blood") {
+                expected = expected + 1u64
+            }
+        }
+        assert expected == 11u64
+
+        let all = walk_paths_with(["fixtures"], WalkOptions { use_ignore: false })
+        assert all.diagnostics.len() == 0
+        let inputs = 0u64
+        for file in all.files {
+            if file.path.ends_with(".input.blood") {
+                inputs = inputs + 1u64
+            }
+        }
+        assert inputs == 11u64
+
+        let direct = walk_paths(["fixtures/spacing-layout-messy.input.blood"])
+        assert direct.diagnostics.len() == 0
+        walk_assert_paths(walk_paths_of(direct), ["fixtures/spacing-layout-messy.input.blood"])
+    }
+}

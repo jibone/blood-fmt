@@ -6,7 +6,7 @@ pub enum Invocation {
     Help,
     Version,
     Stdin,
-    Format { check: bool, paths: Vec<str> },
+    Format { check: bool, no_ignore: bool, paths: Vec<str> },
     Usage { message: str },
 }
 
@@ -25,6 +25,7 @@ pub fn parse_args(args: [str]) -> Invocation {
 
     let stdin = false
     let check = false
+    let no_ignore = false
     let options_done = false
     let paths: Vec<str> = []
     for arg in args {
@@ -34,6 +35,8 @@ pub fn parse_args(args: [str]) -> Invocation {
             stdin = true
         } else if !options_done && arg == "--check" {
             check = true
+        } else if !options_done && arg == "--no-ignore" {
+            no_ignore = true
         } else if !options_done && is_option_like(arg) {
             return.Usage { message: "unknown option '$arg'" }
         } else {
@@ -44,13 +47,16 @@ pub fn parse_args(args: [str]) -> Invocation {
     if stdin && check {
         return.Usage { message: "--check cannot be combined with --stdin" }
     }
+    if stdin && no_ignore {
+        return.Usage { message: "--no-ignore cannot be combined with --stdin" }
+    }
     if stdin && !paths.is_empty() {
         return.Usage { message: "--stdin does not accept path arguments" }
     }
     if stdin {
         return.Stdin
     }
-        .Format { check: check, paths: paths }
+        .Format { check: check, no_ignore: no_ignore, paths: paths }
 }
 
 priv fn has_flag(args: [str], flag: str) -> bool {
@@ -81,5 +87,5 @@ pub fn synopsis() -> str {
 
 /// Full text printed by `--help`.
 pub fn help_text() -> str {
-    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin         Read source from stdin and write formatted source to stdout\n  --check         Do not write files; print files that would change\n  -h, --help      Print this help and exit\n  -V, --version   Print version and exit\n  --              End of options; remaining arguments are paths\n"
+    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin         Read source from stdin and write formatted source to stdout\n  --check         Do not write files; print files that would change\n  --no-ignore     Do not read .bloodfmtignore files during directory walks\n  -h, --help      Print this help and exit\n  -V, --version   Print version and exit\n  --              End of options; remaining arguments are paths\n"
 }

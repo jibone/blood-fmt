@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `.bloodfmtignore` support in recursive directory walks with documented
+  pattern subset, nested precedence, negation, directory pruning, and
+  diagnostics for unreadable/non-UTF-8 ignore files.
+- `--no-ignore` path-mode escape hatch to disable ignore files.
+- `fixtures/.bloodfmtignore` protecting golden `*.input.blood` inputs from
+  self-formatting while keeping expected fixtures checked.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

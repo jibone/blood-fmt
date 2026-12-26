@@ -21,6 +21,13 @@ pub struct WalkOutcome {
     pub diagnostics: Vec<WalkDiagnostic>,
 }
 
+/// Directory walk options.
+@derive(Eq, Copy)
+pub struct WalkOptions {
+    /// Whether `.bloodfmtignore` files apply to recursive directory walks.
+    pub use_ignore: bool,
+}
+
 /// Whether a directory entry name is excluded during directory walks.
 priv fn is_excluded_dir(name: view str) -> bool {
     name == ".git" || name == ".hg" || name == ".svn" || name == ".blood"
@@ -32,11 +39,16 @@ priv fn child_path(dir: str, name: str) -> str {
     std.path.normalize(std.path.join(dir, name))
 }
 
+/// Collect files with default walk options (ignore files enabled).
+pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
+    walk_paths_with(paths, WalkOptions { use_ignore: true })
+}
+
 /// Collect the files named by `paths`: explicit file arguments in argv order
 /// first, then sorted recursive directory walks in argv order. Duplicate files
 /// are de-duplicated by file identity (`FileId` when available, otherwise the
 /// resolved path); the first occurrence supplies the display path.
-pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
+pub fn walk_paths_with(paths: [str], options: WalkOptions) -> WalkOutcome needs { std.sys.Fs } {
     let files: Vec<WalkedFile> = []
     let diagnostics: Vec<WalkDiagnostic> = []
     let seen: Set<str> = Set.new<str>()
@@ -84,8 +96,17 @@ pub fn walk_paths(paths: [str]) -> WalkOutcome needs { std.sys.Fs } {
         }
     }
 
+    let active_ignores: Vec<IgnoreFile> = []
     for dir in dirs {
-        scan_dir(dir, mut files, mut diagnostics, mut seen)
+        scan_dir(
+            dir,
+            "",
+            options.use_ignore,
+            mut active_ignores,
+            mut files,
+            mut diagnostics,
+            mut seen,
+        )
     }
 
     WalkOutcome { files: files, diagnostics: diagnostics }
@@ -123,8 +144,16 @@ priv fn record_candidate(
 /// depth-first; `.Dir` entries are descended unless excluded, `.Symlink`
 /// entries are never followed as directories, and `.blood` symlinks to regular
 /// files are included (broken or non-file `.blood` symlinks are diagnostics).
+///
+/// When `use_ignore` is true, `.bloodfmtignore` files in this directory and
+/// nested directories are loaded into `active` root-to-leaf. Ignored
+/// directories are pruned before recording their own ignore files, so a path
+/// inside an excluded directory cannot be re-included.
 priv fn scan_dir(
     dir: str,
+    rel_dir: str,
+    use_ignore: bool,
+    mut active: Vec<IgnoreFile>,
     mut files: Vec<WalkedFile>,
     mut diagnostics: Vec<WalkDiagnostic>,
     mut seen: Set<str>,
@@ -139,15 +168,41 @@ priv fn scan_dir(
     }
     entries.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) })
 
+    let depth = active.len()
+    if use_ignore {
+        match load_ignore_file(dir, rel_dir, mut diagnostics) {
+            .Some(file) => active.push(file),
+            .None => {},
+        }
+    }
+
     for entry in entries {
+        let child_rel = if rel_dir.is_empty() {
+            entry.name.clone()
+        } else {
+            "${rel_dir}/${entry.name}"
+        }
         match entry.kind {
             std.sys.FileKind.Dir => {
-                if !is_excluded_dir(entry.name) {
-                    scan_dir(child_path(dir, entry.name), mut files, mut diagnostics, mut seen)
+                if !is_excluded_dir(entry.name)
+                    && !(use_ignore && is_ignored(active.view_of(), child_rel, true))
+                {
+                    scan_dir(
+                        child_path(dir, entry.name),
+                        child_rel,
+                        use_ignore,
+                        mut active,
+                        mut files,
+                        mut diagnostics,
+                        mut seen,
+                    )
                 }
             },
             std.sys.FileKind.File => {
                 if entry.name.ends_with(".blood") {
+                    if use_ignore && is_ignored(active.view_of(), child_rel, false) {
+                        continue
+                    }
                     let child = child_path(dir, entry.name)
                     let st = try {
                         std.sys.Fs.stat(child)?
@@ -164,6 +219,9 @@ priv fn scan_dir(
             },
             std.sys.FileKind.Symlink => {
                 if entry.name.ends_with(".blood") {
+                    if use_ignore && is_ignored(active.view_of(), child_rel, false) {
+                        continue
+                    }
                     let child = child_path(dir, entry.name)
                     let target = try {
                         std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(child))?
@@ -186,4 +244,34 @@ priv fn scan_dir(
             std.sys.FileKind.Other => {},
         }
     }
+    active.truncate(depth)
+}
+
+/// Load `<dir>/.bloodfmtignore` if present. A missing file is not an error;
+/// unreadable or non-UTF-8 ignore files produce a diagnostic and no rules.
+priv fn load_ignore_file(
+    dir: str,
+    base_rel: str,
+    mut diagnostics: Vec<WalkDiagnostic>,
+) -> Option<IgnoreFile> needs { std.sys.Fs } {
+    let path = child_path(dir, ".bloodfmtignore")
+    let src: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind,.. } => {
+            if kind is std.sys.IoKind.NotFound {
+                return.None
+            }
+            diagnostics.push(WalkDiagnostic { path: path.clone(), message: "$kind" })
+            return.None
+        },
+        std.Malformed {.. } => {
+            diagnostics.push(WalkDiagnostic { path: path.clone(), message: "invalid UTF-8" })
+            return.None
+        },
+    }
+    return.Some(IgnoreFile {
+            base_rel: base_rel.clone(),
+            rules: parse_ignore_rules(src),
+    })
 }

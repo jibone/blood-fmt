@@ -63,3 +63,14 @@ test "run --check --stdin is a usage error" {
         assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: --check cannot be combined with --stdin\n${synopsis()}\n"
     }
 }
+
+test "run --no-ignore --stdin is a usage error" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--no-ignore")
+        std.sys.Env.Test.push_arg("--stdin")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: --no-ignore cannot be combined with --stdin\n${synopsis()}\n"
+    }
+}
