@@ -1,8 +1,8 @@
 /// Formatting pipeline and post-format re-lex verification.
 ///
-/// Implements trivia/layout/idempotent formatting (§4, §5) and horizontal
-/// spacing (§6). After rendering, the output is re-lexed and checked against
-/// the input token and comment sequence before it is returned.
+/// Combines trivia/layout formatting and horizontal spacing. After rendering,
+/// the output is re-lexed and checked against the input token and comment
+/// sequence before it is returned.
 namespace blood_fmt
 
 /// A formatting failure: either a source-located lex/layout error or an
@@ -178,7 +178,7 @@ priv fn push_token(mut out: str, src: str, tok: Token) {
 
 /// Verify that `out` re-lexes to the same token sequence as `src`: same kinds
 /// and exact text (byte-for-byte except trailing spaces/tabs on comments and
-/// shebangs, which §5.5/§4.1 permit trimming), same order, including BOM and
+/// shebangs, where trimming is permitted), same order, including BOM and
 /// comment placement. `Eof` is implicit. Failure is an internal error.
 priv fn verify_relex(src: str, before: [Token], out: str) -> Result<(), FormatError> {
     let after = try {

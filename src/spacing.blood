@@ -1,6 +1,5 @@
 /// Pure horizontal spacing decisions (`space_between`).
 ///
-/// Implements the centralized spacing table for `blood-fmt-mvp.md` §6.
 /// The renderer computes only the adjacent tokens, the token before `prev`
 /// when one exists on the same line, and whether the original gap contained
 /// horizontal whitespace; every spacing rule lives here.
@@ -34,7 +33,7 @@ priv fn has_no_space_after(src: str, tok: Token) -> bool {
         || text == "@" || text == "$"
 }
 
-/// Ambiguous tokens whose original horizontal whitespace presence is preserved (§6.4).
+/// Ambiguous tokens whose original horizontal whitespace presence is preserved.
 priv fn is_ambiguous_spacing_token(src: str, tok: Token) -> bool {
     if !(tok.kind is.Punct) {
         return false
@@ -54,7 +53,7 @@ priv fn is_unary_prefix_operator(src: str, tok: Token) -> bool {
 
 /// Whether `tok` is `-` acting as a unary operator given the previous token
 /// (`before = .None` means line start). Unary at line start or after an
-/// operator, opener, `,`, `:`, or keyword (§6.3).
+/// operator, opener, `,`, `:`, or keyword.
 priv fn is_unary_minus(src: str, tok: Token, before: Option<Token>) -> bool {
     if !is_punct_spelling(src, tok, "-") {
         return false
@@ -85,9 +84,9 @@ priv fn is_dot_token(text: str) -> bool {
     text == "." || text == ".." || text == "..."
 }
 
-/// Whether joining `prev` and `next` with no space changes how Blood lexes
-/// (§6.6). Word/number merges and punctuation that would form a longer token,
-/// comment, or rejected form are covered.
+/// Whether joining `prev` and `next` with no space changes how Blood lexes.
+/// Word/number merges and punctuation that would form a longer token, comment,
+/// or rejected form are covered.
 priv fn would_merge(src: str, prev: Token, next: Token) -> bool {
     if prev.kind is.Word && (next.kind is.Word || next.kind is.Number) {
         return true
@@ -178,7 +177,7 @@ priv fn space_between(
         return true
     }
 
-    // Preserve original whitespace presence around ambiguous tokens (§6.4).
+    // Preserve original whitespace presence around ambiguous tokens.
     if is_ambiguous_spacing_token(src, prev) || is_ambiguous_spacing_token(src, next) {
         return gap_had_space
     }
@@ -189,13 +188,14 @@ priv fn space_between(
         return gap_had_space
     }
 
-    // Never let two tokens merge into a different lexical token (§6.6).
+    // Never let two tokens merge into a different lexical token.
     if would_merge(src, prev, next) {
         return true
     }
 
     // Number `.` Number keeps its original gap presence so the dot does not
-    // merge back into the first number (§6.6 overrides the dot no-space rule).
+    // merge back into the first number (merging overrides the dot no-space
+    // rule).
     if is_number_dot_number_gap(src, prev, next, prev_prev, next_next) {
         return gap_had_space
     }

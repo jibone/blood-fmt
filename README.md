@@ -241,4 +241,27 @@ The recorded reference checkout is commit
 `8e21fca5ff17b076b7e0f07ce73b66ee9ca4f054`. Failures are only allowed for paths
 listed in `tools/corpus-skips.txt`; the goal is an empty skip list.
 
+### Release checklist
+
+The version is recorded in several places, so every release must update all of
+them in the same change:
+
+- bump `version` in `package.blood`,
+- update `version_line()` in `src/cli.blood`,
+- update the version assertions in `src/main_tests.blood`,
+- update version references in this README (search for the previous version),
+- add a `CHANGELOG.md` entry and comparison link; the release workflow extracts
+  release notes from the matching `## [<version>]` heading.
+
+Before tagging, run `blood check`, `blood test`, any phase acceptance checks, and
+`tools/corpus_gate.sh` against the pinned checkout. Then build a release binary
+and confirm its version matches the tag without the leading `v`:
+
+```sh
+blood build --release -o ./blood-fmt
+./blood-fmt --version  # must print "blood-fmt <version>"
+```
+
+Tag the release (`v<version>`) only after all checks pass.
+
 See [CHANGELOG.md](CHANGELOG.md) for release notes and version history.
