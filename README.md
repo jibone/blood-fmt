@@ -249,14 +249,33 @@ Manual verification without conform:
 
 ## Development
 
-Requires the Blood toolchain (`0.0.21`). Run `blood check` and `blood test` after
-edits, and `blood build --release -o ./blood-fmt` to build a release binary.
+Requires the Blood toolchain (`0.0.21`). From the repository root, run the local
+gate after edits:
+
+```sh
+blood check
+blood test
+blood lint
+tools/check_stale_refs.sh
+blood build --release -o ./blood-fmt
+tools/check_expected_fixtures.sh ./blood-fmt
+./blood-fmt --check .
+```
+
+The self-format check relies on `fixtures/.bloodfmtignore`, which excludes
+golden `*.input.blood` fixtures while keeping `*.expected.blood` fixtures in
+the walk. `tools/check_expected_fixtures.sh` mutates all expected fixtures in a
+temporary copy and verifies the root walk reports each of them (while still
+ignoring `*.input.blood`), so an over-broad ignore rule cannot make the check
+vacuous. In CI the release binary is built to `$RUNNER_TEMP/blood-fmt` so build
+output stays outside the tree.
 
 `blood test` includes the golden fixture pairs under `fixtures/` (see
-`fixtures/README.md`). Pull requests targeting `master` run `blood check` and
-`blood test` in GitHub Actions. Pushing a `v*` tag runs the release workflow and
-publishes the macOS arm64, Linux x86-64, and Linux arm64 executables to the
-GitHub Release.
+`fixtures/README.md`). Pull requests targeting `master` run the same gates
+(`blood check`, `blood test`, `blood lint`, the stale-reference check, a release
+build, the expected-fixture check, and root `--check .`) in GitHub Actions.
+Pushing a `v*` tag runs the release workflow and publishes the macOS arm64,
+Linux x86-64, and Linux arm64 executables to the GitHub Release.
 
 ### Corpus gate
 
