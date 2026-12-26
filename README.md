@@ -1,10 +1,115 @@
 # blood-fmt
 
-A small, safe, deterministic formatter for Blood source files. It is a
-conservative lexical formatter: it normalizes whitespace, indentation,
-comments, and line-boundary hygiene while preserving the token stream,
-comments, existing line-break placement, and string/character literal
-contents.
+A small, safe, deterministic formatter for Blood source files.
+
+> [!WARNING]
+> `blood-fmt` is an **early alpha** release. The Blood language itself is still
+> early pre-alpha, so things will break from time to time: syntax, compiler
+> versions, and formatting behavior may change without backward compatibility.
+> Do not rely on this.
+
+`blood-fmt` is a conservative lexical formatter: it normalizes whitespace,
+indentation, comments, blank lines, line endings, and line-boundary hygiene
+while preserving the token stream, comments, existing line-break placement,
+and string/character literal contents.
+
+## Why this exists
+
+I wanted “format on save” when writing Blood in Neovim. At the time of writing,
+there was no formatter in the main Blood repository
+([`anomalyco/blood`](https://github.com/anomalyco/blood)), so I created
+`blood-fmt`.
+
+If there is now an official Blood formatter from the official Blood repository,
+**use that instead of `blood-fmt`**.
+
+## Installation
+
+`blood-fmt` v0.1.0 is released for the platforms supported by the Blood
+toolchain:
+
+| Platform                      | Release asset            |
+| ----------------------------- | ------------------------ |
+| macOS (Apple Silicon / arm64) | `blood-fmt-macos-arm64`  |
+| Linux x86-64                  | `blood-fmt-linux-x86_64` |
+| Linux arm64                   | `blood-fmt-linux-arm64`  |
+
+macOS Intel (x86-64) is not currently built because Blood 0.0.21 ships a macOS
+Apple Silicon toolchain only.
+
+### Download a prebuilt executable
+
+Download the executable for your platform from
+[GitHub Releases](https://github.com/jibone/blood-fmt/releases), make it
+executable, and put it on your `PATH`.
+
+macOS (Apple Silicon):
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL -o ~/.local/bin/blood-fmt \
+  https://github.com/jibone/blood-fmt/releases/latest/download/blood-fmt-macos-arm64
+chmod +x ~/.local/bin/blood-fmt
+blood-fmt --version
+```
+
+Linux x86-64:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL -o ~/.local/bin/blood-fmt \
+  https://github.com/jibone/blood-fmt/releases/latest/download/blood-fmt-linux-x86_64
+chmod +x ~/.local/bin/blood-fmt
+blood-fmt --version
+```
+
+For Linux arm64, use `blood-fmt-linux-arm64` in place of the asset name above.
+Checksums are published as `SHA256SUMS.txt` on each release.
+
+### Build from source
+
+You need the Blood toolchain version `0.0.21` (or a compatible version). See the
+[Blood repository](https://github.com/anomalyco/blood) for installation
+instructions.
+
+```sh
+git clone git@github.com:jibone/blood-fmt.git
+cd blood-fmt
+blood build --release -o ./blood-fmt
+./blood-fmt --version
+```
+
+Then copy or symlink `./blood-fmt` somewhere on your `PATH`, for example
+`~/.local/bin/blood-fmt`.
+
+## What it does
+
+`blood-fmt` is a lexical formatter, not a full AST pretty-printer.
+
+It normalizes:
+
+- indentation (four spaces per level) and continuation lines,
+- horizontal spacing around punctuation, delimiters, operators, and keywords,
+- leading, trailing, and excess blank lines,
+- line endings (`\r\n`, `\n`, and lone `\r` are normalized consistently),
+- trailing spaces and tabs,
+- comments and shebangs (preserving text while trimming trailing whitespace).
+
+It preserves:
+
+- the significant token sequence,
+- all comments, in order,
+- multiline literal and interpolation contents byte-for-byte,
+- existing line-break placement (it does not join, split, or reflow lines),
+- leading UTF-8 BOMs and shebang lines.
+
+It does **not** parse or type-check Blood semantically, reorder items or match
+arms, resolve imports/packages, apply lint fixes, or validate that a file would
+pass `blood check`. A lexically valid file with semantic errors is still
+formattable.
+
+After rendering, `blood-fmt` re-lexes its own output and verifies that the
+significant token sequence and comments were preserved before writing anything.
 
 ## Usage
 
@@ -17,24 +122,28 @@ blood-fmt --stdin
 - A file path is formatted directly, regardless of extension.
 - A directory path is scanned recursively for `.blood` files, skipping `.git`,
   `.hg`, `.svn`, `.blood`, `target`, and `node_modules`.
+- Manifests named `package.blood` and `workspace.blood` are formatted as `.blood`
+  files.
+- Symlinks are resolved according to the CLI contract; symlinked directories
+  discovered during recursive walks are not followed.
 
 ### Options
 
-| Option | Meaning |
-|---|---|
-| `--stdin` | Read source from stdin and write formatted source to stdout. No path arguments allowed. |
-| `--check` | Path mode only. Do not write files; print files that would change. |
-| `-h`, `--help` | Print usage to stdout and exit 0. |
-| `-V`, `--version` | Print the version to stdout and exit 0. |
-| `--` | End of options; remaining arguments are paths. |
+| Option            | Meaning                                                                                 |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| `--stdin`         | Read source from stdin and write formatted source to stdout. No path arguments allowed. |
+| `--check`         | Path mode only. Do not write files; print files that would change.                      |
+| `-h`, `--help`    | Print usage to stdout and exit 0.                                                       |
+| `-V`, `--version` | Print the version to stdout and exit 0.                                                 |
+| `--`              | End of options; remaining arguments are paths.                                          |
 
 ### Exit codes
 
-| Code | Meaning |
-|---|---|
-| `0` | Success, no `--check` changes, or help/version. |
-| `1` | `--check` found at least one file that would change, with no errors. |
-| `2` | Usage error, I/O error, invalid UTF-8, lexer/layout error, or any file failed. |
+| Code | Meaning                                                                        |
+| ---- | ------------------------------------------------------------------------------ |
+| `0`  | Success, no `--check` changes, or help/version.                                |
+| `1`  | `--check` found at least one file that would change, with no errors.           |
+| `2`  | Usage error, I/O error, invalid UTF-8, lexer/layout error, or any file failed. |
 
 Diagnostics are written to stderr as
 `blood-fmt: <path>:<line>:<column>: <message>` for source errors and
@@ -53,8 +162,19 @@ blood-fmt --stdin < file.blood
 
 ## Neovim format-on-save
 
-Neovim/conform.nvim invokes the formatter through stdin/stdout, so saving never
-depends on path-mode file writes.
+If Neovim does not already recognize `.blood` files as the `blood` filetype, add
+this to your config (for example in `ftdetect/blood.lua`):
+
+```lua
+vim.filetype.add({
+  extension = {
+    blood = "blood",
+  },
+})
+```
+
+Then configure [conform.nvim](https://github.com/stevearc/conform.nvim) to run
+`blood-fmt --stdin` on save:
 
 ```lua
 local conform = require("conform")
@@ -76,12 +196,16 @@ conform.setup({
 })
 ```
 
+If `blood-fmt` is not on your `PATH`, set `command` to its absolute path (for
+example `vim.fn.expand("~/.local/bin/blood-fmt")`).
+
 Expected behavior:
 
 - `blood-fmt --stdin` receives the current buffer contents.
 - stdout replaces the buffer only on success.
 - Non-zero exit leaves the buffer unchanged and displays the error.
 - Formatting should stay within the default 500 ms timeout for normal files.
+- `:ConformInfo` shows whether `blood_fmt` is available for the `blood` filetype.
 
 Manual verification without conform:
 
@@ -91,11 +215,14 @@ Manual verification without conform:
 
 ## Development
 
-Requires the Blood toolchain (0.0.21). Run `blood check` and `blood test` after
-edits, and `blood build -o ./blood-fmt` to build the binary.
+Requires the Blood toolchain (`0.0.21`). Run `blood check` and `blood test` after
+edits, and `blood build --release -o ./blood-fmt` to build a release binary.
 
 `blood test` includes the golden fixture pairs under `fixtures/` (see
-`fixtures/README.md`).
+`fixtures/README.md`). Pull requests targeting `master` run `blood check` and
+`blood test` in GitHub Actions. Pushing a `v*` tag runs the release workflow and
+publishes the macOS arm64, Linux x86-64, and Linux arm64 executables to the
+GitHub Release.
 
 ### Corpus gate
 
@@ -113,3 +240,5 @@ BLOOD_REPO=../blood tools/corpus_gate.sh
 The recorded reference checkout is commit
 `8e21fca5ff17b076b7e0f07ce73b66ee9ca4f054`. Failures are only allowed for paths
 listed in `tools/corpus-skips.txt`; the goal is an empty skip list.
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and version history.

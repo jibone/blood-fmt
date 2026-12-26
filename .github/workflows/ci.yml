@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: blood check and blood test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang
+
+      - name: Install Blood 0.0.21
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" \
+            https://github.com/anomalyco/blood/raw/v0.0.21/tools/install/install.sh
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.21
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Blood toolchain
+        run: blood --version
+
+      - name: blood check
+        run: blood check
+
+      - name: blood test
+        run: blood test

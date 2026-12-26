@@ -1,26 +1,26 @@
-/// Doc comment.
+/// Doc comment.   
 namespace strings_demo
 
-// Own-line comment.
+// Own-line comment.   
 @derive(Copy, std.Eq)
-pub struct Sample { pub tag: str, pub n: u64 }
+pub struct Sample {pub tag: str,pub n: u64}
 
-pub fn forms(mut out: Vec<str>) {
-    let n = 1
-    let raw = r"a\nb"
-    let raw_hash = r#"a "b" c"#
-    let block = """
+pub fn forms (mut out: Vec<str>) {
+let n = 1
+let   raw   =   r"a\nb"
+let raw_hash = r#"a "b" c"#
+let block = """
       line one
         line two
       """
-    let tagged = sql"SELECT 1"
-    let spaced = sql "SELECT 1"
-    let tagged_block = http.html"""
+let tagged = sql"SELECT 1"
+let spaced = sql "SELECT 1"
+let tagged_block = http.html"""
     <p>x</p>
     """
-    let bytes = b"A\x00\x7f"
-    let cstr = c"hello\nworld"
-    let ch = 'x'
-    let interp = "value ${n + 1} and $name and $$money" // inline comment
-    out.push(raw)
+let bytes = b"A\x00\x7f"
+let cstr = c"hello\nworld"
+let ch = 'x'
+let interp = "value ${n + 1} and $name and $$money"   // inline comment   
+out.push(raw)
 }
