@@ -1,6 +1,7 @@
 /// Gap, newline, comment, shebang, and BOM handling helpers.
 ///
-/// Implements the trivia layer for Milestone 3 (see `blood-fmt-mvp.md` §4).
+/// See README "What it does" for the whitespace, comment, and line-ending
+/// rules.
 namespace blood_fmt
 
 /// Whether a token carries source content (everything except `Bom` and `Eof`).

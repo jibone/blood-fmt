@@ -1,6 +1,6 @@
 /// Recursive `.blood` discovery, exclusions, sorting, and dedupe.
 ///
-/// Implements Milestone 6 path-mode walking (see `blood-fmt-mvp.md` §3.3).
+/// See README "Usage" for the path discovery contract.
 namespace blood_fmt
 
 /// A discovered file to process, with the display path used in diagnostics and

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# External corpus gate for blood-fmt (blood-fmt-mvp.md §10.4).
+# External corpus gate for blood-fmt (see README "Corpus gate").
 #
 # Usage:
 #   tools/corpus_gate.sh [PATH_TO_BLOOD_CHECKOUT]
 #   BLOOD_REPO=PATH_TO_BLOOD_CHECKOUT tools/corpus_gate.sh
 #
 # Builds the formatter, walks every .blood file in the reference checkout with
-# the §3.3 exclusions in deterministic depth-first sorted order, formats each
-# file through `blood-fmt --stdin`, and verifies:
+# the documented directory exclusions in deterministic depth-first sorted order,
+# formats each file through `blood-fmt --stdin`, and verifies:
 #   - formatting succeeds (failures allowed only for paths in corpus-skips.txt)
 #   - formatting is idempotent
 #   - the output re-lexes to the same significant tokens and comments, checked

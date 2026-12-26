@@ -68,14 +68,14 @@ priv const PUNCT_SPELLINGS: [str; 39] = [
     "<=", ">=", "<<", ">>", "&&", "||", "??",
 ]
 
-/// Binary/assignment operators from §6.3, including the ambiguous `<`/`>`
-/// spellings that spacing preserves but continuation still treats as operators.
+/// Binary/assignment operators, including the ambiguous `<`/`>` spellings that
+/// spacing preserves but continuation still treats as operators.
 priv const BINARY_OPERATORS: [str; 22] = [
     "+", "-", "*", "/", "%", "=", "==", "!=", "<=", ">=", "&&", "||", "??",
     "->", "=>", "<<", ">>", "&", "^", "|", "<", ">",
 ]
 
-/// Whether `text` is a binary/assignment operator from the shared §6.3 table.
+/// Whether `text` is a binary/assignment operator from the shared table.
 priv fn is_binary_operator(text: str) -> bool {
     for op in BINARY_OPERATORS {
         if text == op {

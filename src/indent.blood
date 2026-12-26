@@ -1,8 +1,7 @@
 /// Delimiter stack, line indentation, and continuation logic.
 ///
-/// Implements §5 of `blood-fmt-mvp.md`. Delimiter balance is validated here,
-/// not in the lexer: every unmatched, mismatched, or unclosed delimiter becomes
-/// a source-located `FormatError`.
+/// Delimiter balance is validated here, not in the lexer: every unmatched,
+/// mismatched, or unclosed delimiter becomes a source-located `FormatError`.
 namespace blood_fmt
 
 @derive(Eq, Copy)
