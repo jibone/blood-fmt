@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `fixtures/.bloodfmtignore` protecting golden `*.input.blood` inputs from
   self-formatting while keeping expected fixtures checked.
 
+### Fixed
+
+- Fixed `FormatError.Internal` failures when spacing would join unary `!` with
+  `==` or `=>`, unary `-` with `>=`, or `.` with a fractional numeric literal
+  such as `1.5`. These token pairs now keep a separating space so formatting
+  remains token-preserving.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

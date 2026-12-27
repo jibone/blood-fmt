@@ -85,13 +85,17 @@ priv fn is_dot_token(text: str) -> bool {
 }
 
 /// Whether joining `prev` and `next` with no space changes how Blood lexes.
-/// Word/number merges and punctuation that would form a longer token, comment,
-/// or rejected form are covered.
+/// Word/number merges, member-dot decimal splitting, and punctuation that would
+/// form a longer token, comment, or rejected form are covered.
 priv fn would_merge(src: str, prev: Token, next: Token) -> bool {
     if prev.kind is.Word && (next.kind is.Word || next.kind is.Number) {
         return true
     }
     if prev.kind is.Number && (next.kind is.Word || next.kind is.Number) {
+        return true
+    }
+    if prev.kind is.Punct && token_text(src, prev) == "." && next.kind is.Number
+        && token_text(src, next).contains(".") {
         return true
     }
     if prev.kind is.Punct && next.kind is.Punct {
@@ -100,34 +104,34 @@ priv fn would_merge(src: str, prev: Token, next: Token) -> bool {
         if a == "/" && (b == "/" || b == "*") {
             return true
         }
-        if a == "-" && b == ">" {
+        if a == "-" && b.starts_with(">") {
             return true
         }
         if is_dot_token(a) && is_dot_token(b) {
             return true
         }
-        if a == "<" && (b == "<" || b == "=") {
+        if a == "<" && (b.starts_with("<") || b.starts_with("=")) {
             return true
         }
-        if a == ">" && (b == ">" || b == "=") {
+        if a == ">" && (b.starts_with(">") || b.starts_with("=")) {
             return true
         }
-        if a == "=" && (b == "=" || b == ">") {
+        if a == "=" && (b.starts_with("=") || b.starts_with(">")) {
             return true
         }
-        if a == "!" && b == "=" {
+        if a == "!" && b.starts_with("=") {
             return true
         }
-        if a == "&" && b == "&" {
+        if a == "&" && b.starts_with("&") {
             return true
         }
-        if a == "|" && b == "|" {
+        if a == "|" && b.starts_with("|") {
             return true
         }
-        if a == "?" && b == "?" {
+        if a == "?" && b.starts_with("?") {
             return true
         }
-        if a == ":" && b == ":" {
+        if a == ":" && b.starts_with(":") {
             return true
         }
     }
