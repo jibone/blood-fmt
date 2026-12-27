@@ -1,0 +1,104 @@
+/// Performance scaling, allocation-budget, and synthetic-shape tests (M1.4).
+///
+/// These tests use deterministic per-thread allocation counters instead of
+/// wall-clock timing so they stay reliable on slow or loaded CI machines.
+namespace blood_fmt
+
+@derive(Copy)
+priv struct PerfMeasure {
+    allocs: u64,
+    bytes: u64,
+    out_len: u64,
+}
+
+/// Format `src` and return its length, or 0 when formatting fails.
+priv fn perf_format_len(src: str) -> u64 {
+    let out = try {
+        format_source(src)?
+    } catch {
+        FormatError.Source {.. } => return 0u64,
+        FormatError.Internal {.. } => return 0u64,
+    }
+    std.u64.black_box(out.len())
+}
+
+/// Measure heap allocations and allocated bytes for one `format_source` call.
+priv fn perf_measure(src: str) -> PerfMeasure {
+    let allocs_before = std.perf.heap_allocs()
+    let bytes_before = std.perf.heap_bytes()
+    let out_len = perf_format_len(src)
+    let allocs_after = std.perf.heap_allocs()
+    let bytes_after = std.perf.heap_bytes()
+    PerfMeasure {
+        allocs: allocs_after - allocs_before,
+        bytes: bytes_after - bytes_before,
+        out_len: out_len,
+    }
+}
+
+/// Format `src`, requiring success and idempotence.
+priv fn perf_assert_roundtrip(src: str) fails { FormatError } {
+    let once = format_source(src)?
+    assert once.len() > 0u64
+    let twice = format_source(once)?
+    assert twice == once
+}
+
+/// Whether `src` is rejected with a clean `FormatError.Source` error.
+priv fn perf_is_source_error(src: str) -> bool {
+    try {
+        let _ = format_source(src)?
+        false
+    } catch {
+        FormatError.Source { at,.. } => at <= src.len(),
+        FormatError.Internal {.. } => false,
+    }
+}
+
+/// Format a pre-built source inside an absolute allocation budget.
+@budget(max_heap_allocs: 128, max_buffer_copies: 4096)
+priv fn perf_budget_format(src: str) -> u64 {
+    let out = try {
+        format_source(src)?
+    } catch {
+        FormatError.Source {.. } => return 0u64,
+        FormatError.Internal {.. } => return 0u64,
+    }
+    std.u64.black_box(out.len())
+}
+
+test "synthetic benchmark shapes format cleanly and idempotently" {
+    perf_assert_roundtrip(bench_source_medium())?
+    perf_assert_roundtrip(bench_source_crlf())?
+    perf_assert_roundtrip(bench_source_blank_lines())?
+    perf_assert_roundtrip(bench_source_comments())?
+    perf_assert_roundtrip(bench_source_long_line())?
+    perf_assert_roundtrip(bench_source_nested(256u64))?
+    perf_assert_roundtrip(bench_source_block_strings())?
+    assert perf_is_source_error(bench_source_malformed())
+}
+
+test "formatting scales linearly for ordinary source" {
+    let small = perf_measure(bench_repeat_chunk("\n", 128u64))
+    let large = perf_measure(bench_repeat_chunk("\n", 256u64))
+    assert small.out_len > 0u64 && large.out_len > small.out_len
+    assert small.bytes > 0u64
+    assert large.bytes <= small.bytes * 3u64
+    assert large.allocs <= small.allocs * 3u64 + 4u64
+}
+
+test "formatting scales linearly for deeply nested delimiters" {
+    let small = perf_measure(bench_source_nested(512u64))
+    let large = perf_measure(bench_source_nested(1024u64))
+    assert small.out_len > 0u64 && large.out_len > small.out_len
+    assert small.bytes > 0u64
+    assert large.bytes <= small.bytes * 3u64
+    assert large.allocs <= small.allocs * 3u64 + 4u64
+}
+
+test "large synthetic shapes stay within the allocation budget" {
+    let normal = bench_repeat_chunk("\n", 512u64)
+    assert perf_budget_format(normal) > 0u64
+    let deep = bench_source_nested(2048u64)
+    assert perf_budget_format(deep) > 0u64
+}

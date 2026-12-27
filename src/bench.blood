@@ -1,0 +1,331 @@
+/// In-process formatting benchmarks for `blood bench` (M1.4).
+///
+/// Every public `bench_*` function takes only a `std.perf.Bencher`, builds a
+/// deterministic synthetic source in memory, and formats it through the same
+/// `format_source` pipeline as the CLI (lex, render, and post-format re-lex
+/// verification). No benchmark reads the filesystem.
+namespace blood_fmt
+
+/// Build one representative chunk of Blood source using `nl` as line ending.
+priv fn bench_chunk(nl: str) -> str {
+    let out = ""
+    out.push("namespace bench_sample${nl}")
+    out.push("${nl}")
+    out.push("/// A documented helper.${nl}")
+    out.push("pub struct Point { x: i64, y: i64 }${nl}")
+    out.push("${nl}")
+    out.push("pub fn area(w: u64, h: u64) -> u64 {${nl}")
+    out.push("    let total = w * h${nl}")
+    out.push("    if total > 0 {${nl}")
+    out.push("        return total${nl}")
+    out.push("    }${nl}")
+    out.push("    0${nl}")
+    out.push("}${nl}")
+    out.push("${nl}")
+    out.push("test \"sample\" {${nl}")
+    out.push("    let name = \"value $${1 + 2} and $$$$money\" // inline note${nl}")
+    out.push("    assert area(3, 4) == 12${nl}")
+    out.push("}${nl}")
+    out.push("${nl}")
+    out
+}
+
+/// Repeat one chunk `count` times.
+priv fn bench_repeat_chunk(nl: str, count: u64) -> str {
+    let chunk = bench_chunk(nl)
+    let out = ""
+    let i = 0u64
+    while i < count {
+        out.push(chunk)
+        i = i + 1u64
+    }
+    out
+}
+
+/// A normal mixed-language source (~76.5 KiB; 256 chunks).
+priv fn bench_source_medium() -> str {
+    bench_repeat_chunk("\n", 256u64)
+}
+
+/// A large normal source (~1.2 MiB; 4096 chunks).
+priv fn bench_source_large() -> str {
+    bench_repeat_chunk("\n", 4096u64)
+}
+
+/// A CRLF-heavy source (128 chunks with `\r\n` line endings).
+priv fn bench_source_crlf() -> str {
+    bench_repeat_chunk("\r\n", 128u64)
+}
+
+/// Many short code lines separated by runs of blank lines.
+priv fn bench_source_blank_lines() -> str {
+    let out = ""
+    let i = 0u64
+    while i < 4000u64 {
+        out.push("fn line_${i}() { let x = $i }\n")
+        out.push("\n\n\n")
+        i = i + 1u64
+    }
+    out
+}
+
+/// A shebang plus many comment lines and inline comments.
+priv fn bench_source_comments() -> str {
+    let out = ""
+    out.push("#!/usr/bin/env blood   \n")
+    let i = 0u64
+    while i < 3000u64 {
+        out.push("// comment line $i with trailing text   \n")
+        if i % 10u64 == 0u64 {
+            out.push("let x = $i // inline comment   \n")
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+/// One very long physical line with thousands of tokens.
+priv fn bench_source_long_line() -> str {
+    let out = ""
+    out.push("fn long_line() { let total = 0")
+    let i = 0u64
+    while i < 8000u64 {
+        out.push(" + $i")
+        i = i + 1u64
+    }
+    out.push("; total }\n")
+    out
+}
+
+/// Deeply nested balanced delimiters on one expression line.
+priv fn bench_source_nested(depth: u64) -> str {
+    let out = ""
+    out.push("fn deep() {\n")
+    out.push("    let x = ")
+    let i = 0u64
+    while i < depth {
+        out.push("(")
+        i = i + 1u64
+    }
+    out.push("1")
+    i = 0u64
+    while i < depth {
+        out.push(")")
+        i = i + 1u64
+    }
+    out.push("\n}\n")
+    out
+}
+
+/// Long block strings with interpolation holes.
+priv fn bench_source_block_strings() -> str {
+    let out = ""
+    let b = 0u64
+    while b < 4u64 {
+        out.push("let s_$b = \"\"\"\n")
+        let i = 0u64
+        while i < 1000u64 {
+            out.push("line $i with text and $${x + 1} and more text\n")
+            i = i + 1u64
+        }
+        out.push("\"\"\"\n")
+        b = b + 1u64
+    }
+    out
+}
+
+/// Valid source with an unterminated string at the end.
+priv fn bench_source_malformed() -> str {
+    let out = bench_repeat_chunk("\n", 1500u64)
+    out.push("let s = \"unterminated\n")
+    out
+}
+
+/// Format `src`; benchmarks only call this with known-valid synthetic shapes.
+/// Failures return a non-empty marker string so they stay visible in metrics.
+priv fn bench_format_valid(src: str) -> str {
+    try {
+        format_source(src)?
+    } catch {
+        FormatError.Source {.. } => return "<bench: format source error>",
+        FormatError.Internal {.. } => return "<bench: format internal error>",
+    }
+}
+
+/// Format `src` and return a non-zero digest of the error for malformed input.
+priv fn bench_format_error_digest(src: str) -> u64 {
+    try {
+        let _ = format_source(src)?
+        0u64
+    } catch {
+        FormatError.Source { at, message } => at + message.len() + 1u64,
+        FormatError.Internal { detail } => detail.len() + 2u64,
+    }
+}
+
+priv fn bench_lex_valid(src: str) -> u64 {
+    let tokens = try {
+        lex(src)?
+    } catch {
+        LexError {.. } => Vec.new<Token>(),
+    }
+    tokens.len()
+}
+
+priv fn bench_verify_valid(src: str, tokens: [Token], out: str) -> u64 {
+    try {
+        verify_relex(src, tokens, out)?
+        1u64
+    } catch {
+        FormatError.Source {.. } => 0u64,
+        FormatError.Internal {.. } => 0u64,
+    }
+}
+
+/// Format a small representative source (~1.2 KiB).
+pub fn bench_format_small(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_repeat_chunk("\n", 4u64)
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format a medium representative source (~76.5 KiB).
+pub fn bench_format_medium(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_medium()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format a large representative source (~1.2 MiB).
+pub fn bench_format_large(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_large()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Lex the large representative source only (first pipeline stage).
+pub fn bench_lex_large(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_large()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        ck = std.u64.black_box(bench_lex_valid(src))
+    }
+    ck
+}
+
+/// Post-format re-lex verification only on the large representative source.
+pub fn bench_verify_relex_large(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_large()
+    let tokens = try {
+        lex(src)?
+    } catch {
+        LexError {.. } => Vec.new<Token>(),
+    }
+    let out = bench_format_valid(src)
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let ok = bench_verify_valid(src, tokens.view_of(), out)
+        ck = std.u64.black_box(ok + out.len())
+    }
+    ck
+}
+
+/// Format a CRLF-heavy source (~40.5 KiB).
+pub fn bench_format_crlf(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_crlf()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format a source with many blank lines (~135 KiB).
+pub fn bench_format_blank_lines(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_blank_lines()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format a comment/shebang-heavy source (~135 KiB).
+pub fn bench_format_comments(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_comments()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format one very long physical line (~54 KiB).
+pub fn bench_format_long_line(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_long_line()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format a deeply nested delimiter expression (~2 KiB; depth 1024).
+pub fn bench_format_nested_delimiters(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_nested(1024u64)
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format long block strings with interpolation holes (~180 KiB).
+pub fn bench_format_block_strings(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_block_strings()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        let out = bench_format_valid(src)
+        ck = std.u64.black_box(out.len())
+    }
+    ck
+}
+
+/// Format a large source that ends in an unterminated string (~448 KiB).
+pub fn bench_format_malformed(mut b: std.perf.Bencher) -> u64 {
+    let src = bench_source_malformed()
+    b.set_bytes_per_iter(src.len())
+    let ck = 0u64
+    while b.step() {
+        ck = std.u64.black_box(bench_format_error_digest(src))
+    }
+    ck
+}
