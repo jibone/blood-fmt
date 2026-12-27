@@ -292,13 +292,16 @@ without adding a `verify` dependency or lockfile:
   preserve significant tokens and comments, and be idempotent. Malformed inputs
   must return a clean `FormatError.Source` with `at <= src.len()` and never
   `FormatError.Internal`.
+- A deterministic token-pair spacing matrix checks representative token
+  adjacencies (including punctuation/operator pairs and fractional literals) for
+  canonical, preservation, idempotence, and clean-diagnostic invariants.
 - VM `(seed: u64, mut t: std.Tape)` tests run the built-in shrinker and
   `--fuzz` over the embedded edge samples without touching the filesystem.
 
 `blood test` runs seeds `0..7` for every seeded test, with four whitespace
 mutations per fixture/sample and two malformed mutations per fixture. With the
-default seed ring, the two native seeded tests take about 1 second total on
-macOS arm64; the VM tape tests are a few milliseconds each. Extended sweeps,
+default seed ring, the three native seeded tests take about 1 second total on
+macOS arm64, and the VM tape tests take under 0.1 second total. Extended sweeps,
 fuzzing, and replay:
 
 ```sh
@@ -308,9 +311,9 @@ blood test -k "<test name>" --seed 7
 blood test --replay '<bt1_... token from a failure>' --engine <printed engine>
 ```
 
-Failure messages include the fixture/sample index, mutation index, and seed, so
-a `--seed` run reproduces the case; tape failures also print a shrunk `bt1_`
-replay token.
+Native failure messages include the fixture/sample index, mutation index, and
+seed, so a `--seed` run reproduces the case. Tape failures include the sample
+index and seed and print a shrunk `bt1_` replay token.
 
 ### Corpus gate
 

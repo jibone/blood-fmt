@@ -249,6 +249,12 @@ test "formatter keeps spaces where adjacent tokens would merge" {
     assert_fmt("let x=1. 5\n", "let x = 1. 5\n")?
     assert_fmt("let x=1 .5\n", "let x = 1 .5\n")?
     assert_fmt("let x=1 . 0x10\n", "let x = 1 . 0x10\n")?
+    assert_fmt(". 1.5\n", "    . 1.5\n")?
+    assert_fmt(". 1.5f32\n", "    . 1.5f32\n")?
+    assert_fmt("x . 1.5\n", "x. 1.5\n")?
+    assert_fmt("! ==\n", "! ==\n")?
+    assert_fmt("! =>\n", "! =>\n")?
+    assert_fmt("- >=\n", "    - >=\n")?
 }
 
 test "formatter classifies minus as unary after prefix and range operators" {

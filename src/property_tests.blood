@@ -48,6 +48,17 @@ priv fn prop_violation_any(src: str) -> str {
     prop_violation_ok(src, out)
 }
 
+/// Whether `src` is rejected with a `FormatError.Source` error (clean or not).
+priv fn prop_is_source_error(src: str) -> bool {
+    try {
+        let _ = format_source(src)?
+        false
+    } catch {
+        FormatError.Source {.. } => true,
+        FormatError.Internal {.. } => false,
+    }
+}
+
 /// Check that `src` is rejected with a clean source-located error.
 priv fn prop_error_is_clean(src: str) -> str {
     try {
@@ -503,6 +514,13 @@ priv fn prop_valid_samples() -> Vec<str> {
         "let s = \"\"\"\n\thi\ttab  \n\"\"\"\n",
         "let s = \"a\r\nb\"\n",
         "let x = 1 // tab\there   \n",
+        "! ==\n",
+        "! =>\n",
+        "- >=\n",
+        ". 1.5\n",
+        "x . 1.5\n",
+        "f(. 1.5f32)\n",
+        "f(. 1.5e2)\n",
         r#"let s = "${f("x")} ok"
 "#,
     ]
@@ -588,6 +606,7 @@ test "seeded malformed and truncated fixture mutations yield clean diagnostics" 
         let fixtures = prop_load_fixtures()?
         assert fixtures.len() == 22u64
         let changed = 0u64
+        let source_errors = 0u64
         let f = 0u64
         while f < fixtures.len() {
             let src = fixtures[f]
@@ -598,6 +617,9 @@ test "seeded malformed and truncated fixture mutations yield clean diagnostics" 
                 let mutated = prop_mutate_malformed(src, words.view_of())
                 if mutated != src {
                     changed = changed + 1u64
+                }
+                if prop_is_source_error(mutated) {
+                    source_errors = source_errors + 1u64
                 }
                 let why = prop_violation_any(mutated)
                 let failure = if why.len() > 0u64 {
@@ -611,6 +633,7 @@ test "seeded malformed and truncated fixture mutations yield clean diagnostics" 
             f = f + 1u64
         }
         assert changed > 0u64
+        assert source_errors > 0u64
     }
 }
 
@@ -671,8 +694,41 @@ test "property invariant checker rejects canonical, preservation, and idempotenc
     assert prop_error_is_clean("(") == ""
 }
 
+test "token-pair spacing matrix preserves invariants" {
+    let tokens: Vec<str> = [
+        "a", "fn", "let", "is", "struct", "where",
+        "0", "1u8", "1.5", "1.5f32", "1e3", "1_000.25",
+        "(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "..", "...",
+        "=", "==", "=>", "->", "+", "-", "*", "/", "%", "&", "&&", "|", "||",
+        "^", "!", "~", "?", "??", "<", ">", "<=", ">=", "<<", ">>", "!=",
+        "@", "$", "@#1f", "\"hi\"", "r#\"raw\"#", "tag\"hi\"", "'a'", "//note",
+    ]
+    let gaps: [str; 2] = [" ", "\n"]
+    assert tokens.len() >= 2u64
+    assert gaps.len() == 2u64
+    let i = 0u64
+    while i < tokens.len() {
+        let j = 0u64
+        while j < tokens.len() {
+            let g = 0u64
+            while g < gaps.len() {
+                let src = "${tokens[i]}${gaps[g]}${tokens[j]}\n"
+                let why = prop_violation_any(src)
+                let failure = if why.len() > 0u64 {
+                    "pair (${i}, ${j}) gap ${g}: ${why}"
+                } else {
+                    ""
+                }
+                assert failure == ""
+                g = g + 1u64
+            }
+            j = j + 1u64
+        }
+        i = i + 1u64
+    }
+}
+
 test "tape-driven whitespace mutations shrink and replay" (seed: u64, mut t: std.Tape) {
-    let _ = seed
     let samples = prop_valid_samples()
     let idx = t.pick(samples.len())
     let words: Vec<u64> = Vec.with_capacity(PROP_WORDS)
@@ -683,12 +739,11 @@ test "tape-driven whitespace mutations shrink and replay" (seed: u64, mut t: std
     }
     let mutated = prop_mutate_whitespace(samples[idx], words.view_of())
     let why = prop_violation_valid(mutated)
-    let failure = if why.len() > 0u64 { "sample ${idx}: ${why}" } else { "" }
+    let failure = if why.len() > 0u64 { "sample ${idx} seed ${seed}: ${why}" } else { "" }
     assert failure == ""
 }
 
 test "tape-driven malformed mutations stay clean" (seed: u64, mut t: std.Tape) {
-    let _ = seed
     let samples = prop_valid_samples()
     let idx = t.pick(samples.len())
     let words: Vec<u64> = Vec.with_capacity(PROP_WORDS)
@@ -699,6 +754,6 @@ test "tape-driven malformed mutations stay clean" (seed: u64, mut t: std.Tape) {
     }
     let mutated = prop_mutate_malformed(samples[idx], words.view_of())
     let why = prop_violation_any(mutated)
-    let failure = if why.len() > 0u64 { "sample ${idx}: ${why}" } else { "" }
+    let failure = if why.len() > 0u64 { "sample ${idx} seed ${seed}: ${why}" } else { "" }
     assert failure == ""
 }
