@@ -277,6 +277,41 @@ build, the expected-fixture check, and root `--check .`) in GitHub Actions.
 Pushing a `v*` tag runs the release workflow and publishes the macOS arm64,
 Linux x86-64, and Linux arm64 executables to the GitHub Release.
 
+### Idempotence and property tests
+
+`src/property_tests.blood` uses Blood's built-in seeded-test support. Blood's
+built-in seed sweep, replay token, shrinker, and fuzzing cover this suite
+without adding a `verify` dependency or lockfile:
+
+- Native `(seed: u64)` tests read all golden fixtures (inputs and expected
+  outputs) plus in-source edge samples, mutate inter-token whitespace, and apply
+  seeded malformed/truncated mutations. Successful formatting must satisfy the
+  canonical postconditions (consistent line-ending style, one final newline
+  when content exists, no trailing whitespace outside literals, spaces-only
+  indentation in multiples of four, no tabs outside literals/comments),
+  preserve significant tokens and comments, and be idempotent. Malformed inputs
+  must return a clean `FormatError.Source` with `at <= src.len()` and never
+  `FormatError.Internal`.
+- VM `(seed: u64, mut t: std.Tape)` tests run the built-in shrinker and
+  `--fuzz` over the embedded edge samples without touching the filesystem.
+
+`blood test` runs seeds `0..7` for every seeded test, with four whitespace
+mutations per fixture/sample and two malformed mutations per fixture. With the
+default seed ring, the two native seeded tests take about 1 second total on
+macOS arm64; the VM tape tests are a few milliseconds each. Extended sweeps,
+fuzzing, and replay:
+
+```sh
+blood test src/property_tests.blood --seeds 0:128
+blood test -k "tape-driven" --fuzz 5000   # or --fuzz 30s
+blood test -k "<test name>" --seed 7
+blood test --replay '<bt1_... token from a failure>' --engine <printed engine>
+```
+
+Failure messages include the fixture/sample index, mutation index, and seed, so
+a `--seed` run reproduces the case; tape failures also print a shrunk `bt1_`
+replay token.
+
 ### Corpus gate
 
 The external corpus gate builds the formatter and runs it over every `.blood`

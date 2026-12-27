@@ -1,0 +1,704 @@
+/// Seeded idempotence, preservation, and diagnostic property tests (M1.3).
+///
+/// Native `(seed: u64)` tests mutate the golden fixtures and edge samples read from
+/// disk; VM tape tests `(seed: u64, mut t: std.Tape)` exercise a pure sample table so
+/// they stay VM-safe and can shrink or be fuzzed with `--fuzz`.
+namespace blood_fmt
+
+priv const PROP_WORDS: u64 = 8u64
+priv const PROP_FIXTURE_MUTATIONS: u64 = 4u64
+priv const PROP_FIXTURE_MALFORMED: u64 = 2u64
+priv const PROP_EDGE_MUTATIONS: u64 = 4u64
+
+@derive(Copy)
+priv struct PropGapState {
+    /// 0 = no break seen yet, 1 = LF, 2 = CRLF.
+    style: u64,
+}
+
+/// Check that `src` formats successfully and satisfies every canonical,
+/// preservation, and idempotence invariant. Returns "" on success or a reason.
+priv fn prop_violation_valid(src: str) -> str {
+    let out = try {
+        format_source(src)?
+    } catch {
+        FormatError.Source { at, message } => return "expected Ok, got Source at ${at}: ${message}",
+        FormatError.Internal { detail } => return "expected Ok, got Internal: ${detail}",
+    }
+    prop_violation_ok(src, out)
+}
+
+/// Check that `src` either formats successfully with every invariant or fails
+/// with a clean source-located error (never an internal error).
+priv fn prop_violation_any(src: str) -> str {
+    let out = try {
+        format_source(src)?
+    } catch {
+        FormatError.Source { at, message } => {
+            if at > src.len() {
+                return "Source error offset ${at} exceeds source length ${src.len()}"
+            }
+            if message.len() == 0u64 {
+                return "Source error message is empty"
+            }
+            return ""
+        },
+        FormatError.Internal { detail } => return "expected Ok or Source, got Internal: ${detail}",
+    }
+    prop_violation_ok(src, out)
+}
+
+/// Check that `src` is rejected with a clean source-located error.
+priv fn prop_error_is_clean(src: str) -> str {
+    try {
+        let _ = format_source(src)?
+        "expected a Source error, got Ok"
+    } catch {
+        FormatError.Source { at, message } => {
+            if at > src.len() {
+                return "Source error offset ${at} exceeds source length ${src.len()}"
+            }
+            if message.len() == 0u64 {
+                return "Source error message is empty"
+            }
+            ""
+        },
+        FormatError.Internal { detail } => return "expected a Source error, got Internal: ${detail}",
+    }
+}
+
+/// Run all invariant checks for a successful format `out` of `src`.
+priv fn prop_violation_ok(src: str, out: str) -> str {
+    let canonical = prop_canonical_violation(out)
+    if canonical.len() > 0u64 {
+        return "canonical postcondition: ${canonical}"
+    }
+    let preservation = prop_preservation_violation(src, out)
+    if preservation.len() > 0u64 {
+        return "preservation: ${preservation}"
+    }
+    let twice = try {
+        format_source(out)?
+    } catch {
+        FormatError.Source { at, message } => return "reformat failed Source at ${at}: ${message}",
+        FormatError.Internal { detail } => return "reformat failed Internal: ${detail}",
+    }
+    if twice != out {
+        return "formatting is not idempotent"
+    }
+    ""
+}
+
+/// Canonical postconditions checked over the inter-token gaps of `out`, so
+/// literal, comment, and block-string interiors are exempt.
+priv fn prop_canonical_violation(out: str) -> str {
+    let tokens = try {
+        lex(out)?
+    } catch {
+        LexError { at, message } => return "output failed to lex at ${at}: ${message}",
+    }
+
+    let content_count = 0u64
+    for tok in tokens {
+        if is_content_token(tok.kind) {
+            content_count = content_count + 1u64
+        }
+    }
+    if content_count == 0u64 {
+        let bom = std.text.from_scalar(0xFEFFu32)
+        if out.len() != 0u64 && out != bom {
+            return "empty-content output is neither empty nor BOM-only"
+        }
+        return ""
+    }
+
+    for tok in tokens {
+        if tok.kind is.Comment || tok.kind is.Shebang {
+            if tok.hi <= tok.lo {
+                return "empty comment or shebang token"
+            }
+            let last = out.byte(tok.hi - 1u64)
+            if last == ' ' || last == '\t' {
+                return "comment or shebang has trailing whitespace"
+            }
+            let j = 0u64
+            while j < tok.hi - tok.lo {
+                let b = out.byte(tok.lo + j)
+                if b == '\n' || b == '\r' {
+                    return "comment or shebang contains a line break"
+                }
+                j = j + 1u64
+            }
+        }
+    }
+
+    let state = PropGapState { style: 0u64 }
+    let first_lo = tokens[0].lo
+    if first_lo > 0u64 {
+        let v = prop_gap_violation(out[0..first_lo], true, false, mut state)
+        if v.len() > 0u64 {
+            return "leading gap: ${v}"
+        }
+    }
+
+    let i = 0u64
+    while i + 1u64 < tokens.len() {
+        let cur = tokens[i]
+        let next = tokens[i + 1u64]
+        let gap = out[cur.hi..next.lo]
+        if next.kind is.Shebang && gap.len() > 0u64 {
+            return "shebang is indented"
+        }
+        let at_line_start = cur.kind is.Bom
+        let trailing = next.kind is.Eof
+        let v = prop_gap_violation(gap, at_line_start, trailing, mut state)
+        if v.len() > 0u64 {
+            return "gap after token ${i}: ${v}"
+        }
+        i = i + 1u64
+    }
+    ""
+}
+
+/// Validate one inter-token gap. `at_line_start` marks a gap at the start of
+/// the output or right after a BOM (allowed to hold leading indentation only);
+/// `trailing` marks the gap before the final `Eof`.
+priv fn prop_gap_violation(gap: str, at_line_start: bool, trailing: bool, mut state: PropGapState) -> str {
+    let n = gap.len()
+    let i = 0u64
+    let seg_start = 0u64
+    let breaks = 0u64
+    while i < n {
+        let b = gap.byte(i)
+        if b == '\t' {
+            return "inter-token gap contains a tab"
+        }
+        if b != ' ' && b != '\r' && b != '\n' {
+            return "inter-token gap contains an unexpected byte"
+        }
+        if b == '\r' || b == '\n' {
+            let crlf = b == '\r' && i + 1u64 < n && gap.byte(i + 1u64) == '\n'
+            if b == '\r' && !crlf {
+                return "output gap contains a lone CR"
+            }
+            let kind = if crlf { 2u64 } else { 1u64 }
+            if state.style == 0u64 {
+                state.style = kind
+            } else if state.style != kind {
+                return "output mixes line-ending styles"
+            }
+            if i > seg_start {
+                if breaks == 0u64 {
+                    return "whitespace before line break"
+                }
+                return "blank line contains whitespace"
+            }
+            breaks = breaks + 1u64
+            if crlf {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            seg_start = i
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    let tail_len = n - seg_start
+    if trailing {
+        if breaks != 1u64 {
+            return "trailing gap is not exactly one newline"
+        }
+        if tail_len != 0u64 {
+            return "trailing gap has trailing whitespace"
+        }
+        return ""
+    }
+    if at_line_start {
+        if breaks != 0u64 {
+            return "unexpected leading line break"
+        }
+        if n % 4u64 != 0u64 {
+            return "leading indentation is not a multiple of 4 spaces"
+        }
+        return ""
+    }
+    if breaks == 0u64 {
+        if n == 0u64 {
+            return ""
+        }
+        if n == 1u64 && gap.byte(0u64) == ' ' {
+            return ""
+        }
+        return "same-line gap is not a single space"
+    }
+    if breaks > 2u64 {
+        return "more than one blank line between tokens"
+    }
+    if tail_len % 4u64 != 0u64 {
+        return "indentation is not a multiple of 4 spaces"
+    }
+    ""
+}
+
+/// Token and comment preservation: same kinds and exact content text (with only
+/// trailing spaces/tabs on comments and shebangs permitted to be trimmed).
+priv fn prop_preservation_violation(src: str, out: str) -> str {
+    let before = try {
+        lex(src)?
+    } catch {
+        LexError { at, message } => return "input failed to lex at ${at}: ${message}",
+    }
+    let after = try {
+        lex(out)?
+    } catch {
+        LexError { at, message } => return "output failed to lex at ${at}: ${message}",
+    }
+    if before.len() != after.len() {
+        return "token count changed from ${before.len()} to ${after.len()}"
+    }
+    let i = 0u64
+    while i < before.len() {
+        let a = before[i]
+        let b = after[i]
+        if a.kind != b.kind {
+            return "token ${i} changed kind"
+        }
+        let a_end = content_end(src, a)
+        let b_end = content_end(out, b)
+        if src[a.lo..a_end] != out[b.lo..b_end] {
+            return "token ${i} changed text"
+        }
+        i = i + 1u64
+    }
+    ""
+}
+
+/// Draw the fixed number of mutation words from a seeded RNG.
+priv fn prop_draw_rng_words(mut rng: std.rand.Rng) -> Vec<u64> {
+    let words: Vec<u64> = Vec.with_capacity(PROP_WORDS)
+    let i = 0u64
+    while i < PROP_WORDS {
+        words.push(rng.next())
+        i = i + 1u64
+    }
+    words
+}
+
+/// Deterministically derive word `k` from the drawn words.
+priv fn prop_word(words: [u64], k: u64) -> u64 {
+    std.rand.splitmix_word(words[k % words.len()], k + 1u64)
+}
+
+priv fn prop_hspace(spaces: u64, tabs: u64) -> str {
+    let s = ""
+    let i = 0u64
+    while i < spaces {
+        s.push(" ")
+        i = i + 1u64
+    }
+    i = 0u64
+    while i < tabs {
+        s.push("\t")
+        i = i + 1u64
+    }
+    s
+}
+
+priv fn prop_make_indent(w: u64) -> str {
+    if w % 4u64 == 0u64 {
+        return prop_hspace(0u64, 1u64 + ((w >> 4u64) % 3u64))
+    }
+    prop_hspace(4u64 * ((w >> 4u64) % 3u64), 0u64)
+}
+
+priv fn prop_break(style: u64, index: u64) -> str {
+    if style == 1u64 {
+        return "\r\n"
+    }
+    if style == 2u64 {
+        return "\r"
+    }
+    if style == 3u64 {
+        if index % 2u64 == 0u64 {
+            return "\n"
+        }
+        if index % 3u64 == 0u64 {
+            return "\r"
+        }
+        return "\r\n"
+    }
+    "\n"
+}
+
+/// Generate replacement whitespace for one non-empty inter-token gap.
+priv fn prop_random_gap(must_break: bool, w0: u64, w1: u64) -> str {
+    let use_break = must_break || (w0 % 5u64) < 3u64
+    if use_break {
+        let break_count = 1u64 + ((w1 >> 8u64) % 3u64)
+        let style = (w0 >> 8u64) % 4u64
+        let pre_spaces = (w0 >> 16u64) % 4u64
+        let pre_tabs = if (w0 >> 20u64) % 6u64 == 0u64 { 1u64 } else { 0u64 }
+        let out = prop_hspace(pre_spaces, pre_tabs)
+        let b = 0u64
+        while b < break_count {
+            out.push(prop_break(style, b))
+            b = b + 1u64
+        }
+        out.push(prop_make_indent(w1 >> 16u64))
+        out
+    } else {
+        let count = 1u64 + (w0 % 3u64)
+        let mode = w1 % 3u64
+        let out = ""
+        let i = 0u64
+        while i < count {
+            if mode == 0u64 {
+                out.push(" ")
+            } else if mode == 1u64 {
+                out.push("\t")
+            } else if i % 2u64 == 0u64 {
+                out.push(" ")
+            } else {
+                out.push("\t")
+            }
+            i = i + 1u64
+        }
+        out
+    }
+}
+
+/// Append random trailing spaces/tabs to a comment or shebang (trimmed later).
+priv fn prop_trailing_space(w: u64) -> str {
+    if w % 4u64 == 0u64 {
+        return " "
+    }
+    if w % 4u64 == 1u64 {
+        return "  \t"
+    }
+    if w % 4u64 == 2u64 {
+        return "\t"
+    }
+    ""
+}
+
+/// Deterministically mutate only inter-token whitespace (plus trailing
+/// comment/shebang whitespace), keeping empty gaps empty and never removing
+/// the last line break after a comment or shebang. The token stream is
+/// unchanged, so valid input remains valid.
+priv fn prop_mutate_whitespace(src: str, words: [u64]) -> str {
+    let tokens = try {
+        lex(src)?
+    } catch {
+        LexError {.. } => return src.clone(),
+    }
+    let out = ""
+    let k = 0u64
+    let prev_end = 0u64
+    let prev_kind = TokenKind.Eof
+    let i = 0u64
+    while i < tokens.len() {
+        let tok = tokens[i]
+        let gap = src[prev_end..tok.lo]
+        if gap.len() > 0u64 {
+            let must_break = prev_kind is.Comment || prev_kind is.Shebang
+            let replacement = prop_random_gap(
+                must_break,
+                prop_word(words, k),
+                prop_word(words, k + 1u64)
+            )
+            out.push(replacement)
+            k = k + 2u64
+        }
+        if !(tok.kind is.Eof) {
+            if tok.kind is.Comment || tok.kind is.Shebang {
+                out.push(src[tok.lo..content_end(src, tok)])
+                out.push(prop_trailing_space(prop_word(words, k)))
+                k = k + 1u64
+            } else {
+                out.push(src[tok.lo..tok.hi])
+            }
+        }
+        prev_end = tok.hi
+        prev_kind = tok.kind
+        i = i + 1u64
+    }
+    out
+}
+
+/// Deterministically truncate, delete a span, or insert invalid punctuation or
+/// whitespace at a UTF-8 scalar boundary.
+priv fn prop_mutate_malformed(src: str, words: [u64]) -> str {
+    let n = src.len()
+    let op = prop_word(words, 0u64) % 4u64
+    let raw = if n == 0u64 { 0u64 } else { prop_word(words, 1u64) % (n + 1u64) }
+    let pos = src.floor_char_boundary(raw)
+    if op == 0u64 {
+        return src[0..pos].clone()
+    }
+    if op == 1u64 {
+        let want = 1u64 + (prop_word(words, 2u64) % 16u64)
+        let limit = if pos + want > n { n } else { pos + want }
+        let end = src.floor_char_boundary(limit)
+        let out = ""
+        out.push(src[0..pos])
+        out.push(src[end..])
+        return out
+    }
+    let inserts: [str; 24] = [
+        "(", ")", "{", "}", "[", "]", "\"", "'", "$", "@", "`", "\\",
+        "\n", "\r", "\t", " ", "/*", "*/", r#"${"#, "0x", "0b2", "\"\"\"", "#", "::",
+    ]
+    let ins = inserts[prop_word(words, 3u64) % 24u64]
+    let out = ""
+    out.push(src[0..pos])
+    out.push(ins)
+    out.push(src[pos..])
+    out
+}
+
+/// Pure, disk-free valid samples shared by seeded and tape tests.
+priv fn prop_valid_samples() -> Vec<str> {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    let samples: Vec<str> = [
+        "",
+        " \t\n\r\n",
+        "fn main() {}\n",
+        "a  +  b\tc",
+        "  fn main ()  {}\n",
+        "fn f() {\n\tx()\n}\n",
+        "// note   \n\n/// doc\n",
+        "#!/usr/bin/env blood  \nfn main() {}\n",
+        "let s = \"\"\"\n  hi  \n\"\"\"\nlet t = 1\n",
+        "let s = r#\"raw  text\nline\"#\n",
+        "let x = 1 // note   \n",
+        "a< b\n",
+        "let x=a / / b\n",
+        "let r=0..-1\n",
+        ".foo()\n",
+        "+ 1\n",
+        "-1\n",
+        "let x =\n1\n\t+ 2\n",
+        "fn f() {\nx\n.y\n}\n",
+        "fn f() {\nlet xs = [\n1,\n2,\n]\n// note\nif x {\ny()\n}\n}\n",
+        "fn f() {\nlet x = [\n(\n1\n)]\n}\n",
+        "fn f() {\nfoo(\n(\na\n),\n)\n}\n",
+        "@#1f\n",
+        "let q = '界'\n",
+        "let s = \"é 🩸\"\n",
+        "let s = tag\"hi\"\n",
+        "a\r\n\r\nb\r\n",
+        "a\rb\r",
+        "let s = \"\"\"\nline\n\"\"\"\n",
+        "${bom}",
+        "${bom}fn main() {}\n",
+        "${bom}#!/usr/bin/env blood\nfn main() {}\n",
+        "${bom}  \n\t",
+        "${bom}.foo()\n",
+        "${bom}// note\n",
+        "fn f() {\nlet x =\n// note\na\n}\n",
+        "let a = [1, 2, 3]\nlet b = a.map { x => x + 1 }\n",
+        "match x {\n.Some(v) =>\nv,\n.None =>\n0,\n}\n",
+        "let s = \"\"\"\n\thi\ttab  \n\"\"\"\n",
+        "let s = \"a\r\nb\"\n",
+        "let x = 1 // tab\there   \n",
+        r#"let s = "${f("x")} ok"
+"#,
+    ]
+    samples
+}
+
+/// Samples that must produce a clean source-located diagnostic.
+priv fn prop_malformed_samples() -> Vec<str> {
+    let bom = std.text.from_scalar(0xFEFFu32)
+    let samples: Vec<str> = [
+        "\"unterminated",
+        "\"\"\"",
+        "''",
+        "'ab'",
+        "'\\q'",
+        "\"\\q\"",
+        "0x",
+        "0b2",
+        "12Z",
+        "1e-",
+        "256u8",
+        "/* note */",
+        "`",
+        "a::b",
+        "@#",
+        "@#xyz",
+        "#[derive(Copy)]",
+        "café",
+        r#""${a"#,
+        ")",
+        "(",
+        "([)]",
+        "fn f() {",
+        "fn f( { } ]",
+        "${bom}${bom}fn f() {}",
+        " ${bom}fn f() {}",
+        "let x = 1${bom}",
+    ]
+    samples
+}
+
+/// Load every fixture `.blood` file (inputs and expected outputs) in sorted order.
+priv fn prop_load_fixtures() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let entries = std.sys.Fs.list("fixtures")?
+    entries.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) })
+    let out: Vec<str> = Vec.new()
+    for entry in entries {
+        if entry.kind is std.sys.FileKind.File && entry.name.ends_with(".blood") {
+            out.push(std.sys.Fs.read_text("fixtures/${entry.name}")?)
+        }
+    }
+    out
+}
+
+test "seeded whitespace mutations over golden fixtures satisfy formatter invariants" (seed: u64) {
+    provide { std.sys.SystemFs } {
+        let fixtures = prop_load_fixtures()?
+        assert fixtures.len() == 22u64
+        let f = 0u64
+        while f < fixtures.len() {
+            let src = fixtures[f]
+            let rng = std.rand.seeded(std.rand.splitmix_word(seed, f + 1u64))
+            let m = 0u64
+            while m < PROP_FIXTURE_MUTATIONS {
+                let words = prop_draw_rng_words(mut rng)
+                let mutated = prop_mutate_whitespace(src, words.view_of())
+                let why = prop_violation_valid(mutated)
+                let failure = if why.len() > 0u64 {
+                    "fixture ${f} mutation ${m} seed ${seed}: ${why}"
+                } else {
+                    ""
+                }
+                assert failure == ""
+                m = m + 1u64
+            }
+            f = f + 1u64
+        }
+    }
+}
+
+test "seeded malformed and truncated fixture mutations yield clean diagnostics" (seed: u64) {
+    provide { std.sys.SystemFs } {
+        let fixtures = prop_load_fixtures()?
+        assert fixtures.len() == 22u64
+        let changed = 0u64
+        let f = 0u64
+        while f < fixtures.len() {
+            let src = fixtures[f]
+            let rng = std.rand.seeded(std.rand.splitmix_word(seed, f + 1000u64))
+            let m = 0u64
+            while m < PROP_FIXTURE_MALFORMED {
+                let words = prop_draw_rng_words(mut rng)
+                let mutated = prop_mutate_malformed(src, words.view_of())
+                if mutated != src {
+                    changed = changed + 1u64
+                }
+                let why = prop_violation_any(mutated)
+                let failure = if why.len() > 0u64 {
+                    "fixture ${f} malformed mutation ${m} seed ${seed}: ${why}"
+                } else {
+                    ""
+                }
+                assert failure == ""
+                m = m + 1u64
+            }
+            f = f + 1u64
+        }
+        assert changed > 0u64
+    }
+}
+
+test "seeded edge samples satisfy formatter invariants" (seed: u64) {
+    let valid = prop_valid_samples()
+    let changed = 0u64
+    let s = 0u64
+    while s < valid.len() {
+        let rng = std.rand.seeded(std.rand.splitmix_word(seed, s + 2000u64))
+        let m = 0u64
+        while m < PROP_EDGE_MUTATIONS {
+            let words = prop_draw_rng_words(mut rng)
+            let mutated = prop_mutate_whitespace(valid[s], words.view_of())
+            if mutated != valid[s] {
+                changed = changed + 1u64
+            }
+            let why = prop_violation_valid(mutated)
+            let failure = if why.len() > 0u64 {
+                "sample ${s} mutation ${m} seed ${seed}: ${why}"
+            } else {
+                ""
+            }
+            assert failure == ""
+            m = m + 1u64
+        }
+        s = s + 1u64
+    }
+    assert changed > 0u64
+
+    let bad = prop_malformed_samples()
+    let b = 0u64
+    while b < bad.len() {
+        let why = prop_error_is_clean(bad[b])
+        let failure = if why.len() > 0u64 { "malformed sample ${b}: ${why}" } else { "" }
+        assert failure == ""
+        b = b + 1u64
+    }
+}
+
+test "property invariant checker rejects canonical, preservation, and idempotence violations" {
+    assert prop_violation_ok("a b\n", "a b\n") == ""
+    assert prop_violation_ok("a b\n", "a b\r\n") == ""
+    assert prop_violation_ok("a b\n", "a b \n").contains("whitespace before line break")
+    assert prop_violation_ok("a b\n", "a\tb\n").contains("tab")
+    assert prop_violation_ok("a b\n", "a  b\n").contains("same-line gap")
+    assert prop_violation_ok("a b\n", " a b\n").contains("leading indentation")
+    assert prop_violation_ok("a\nb\n", "a\r\nb\n").contains("mixes line-ending styles")
+    assert prop_violation_ok("a b\n", "a b").contains("trailing gap")
+    assert prop_violation_ok("a b\n", "a b\n\n").contains("trailing gap")
+    assert prop_violation_ok("a b\n", "a c\n").contains("changed text")
+    assert prop_violation_ok("a\n", "    a\n").contains("not idempotent")
+    assert prop_violation_ok(
+        "let s = \"\"\"\n\thi  \n\"\"\"\n",
+        "let s = \"\"\"\n\thi  \n\"\"\"\n"
+    ) == ""
+    assert prop_violation_ok("let x = 1 // a\tb   \n", "let x = 1 // a\tb\n") == ""
+    assert prop_error_is_clean("fn main() {}\n").contains("expected a Source error")
+    assert prop_error_is_clean("(") == ""
+}
+
+test "tape-driven whitespace mutations shrink and replay" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let samples = prop_valid_samples()
+    let idx = t.pick(samples.len())
+    let words: Vec<u64> = Vec.with_capacity(PROP_WORDS)
+    let i = 0u64
+    while i < PROP_WORDS {
+        words.push(t.uint_span(0u64, std.u64.MAX))
+        i = i + 1u64
+    }
+    let mutated = prop_mutate_whitespace(samples[idx], words.view_of())
+    let why = prop_violation_valid(mutated)
+    let failure = if why.len() > 0u64 { "sample ${idx}: ${why}" } else { "" }
+    assert failure == ""
+}
+
+test "tape-driven malformed mutations stay clean" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let samples = prop_valid_samples()
+    let idx = t.pick(samples.len())
+    let words: Vec<u64> = Vec.with_capacity(PROP_WORDS)
+    let i = 0u64
+    while i < PROP_WORDS {
+        words.push(t.uint_span(0u64, std.u64.MAX))
+        i = i + 1u64
+    }
+    let mutated = prop_mutate_malformed(samples[idx], words.view_of())
+    let why = prop_violation_any(mutated)
+    let failure = if why.len() > 0u64 { "sample ${idx}: ${why}" } else { "" }
+    assert failure == ""
+}
