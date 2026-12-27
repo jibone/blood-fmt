@@ -56,13 +56,17 @@ if [ ! -f "$SKIPS" ]; then
     exit 2
 fi
 
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/blood-fmt-corpus.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
 echo "corpus_gate: checkout: $REPO_ABS @ $COMMIT"
 echo "corpus_gate: building blood-fmt..."
-(cd "$ROOT" && blood build -o "$ROOT/blood-fmt")
-VERSION="$("$ROOT/blood-fmt" --version)"
+(cd "$ROOT" && blood --db "$WORK/blood-db" build -o "$WORK/blood-fmt")
+BIN="$WORK/blood-fmt"
+VERSION="$("$BIN" --version)"
 echo "corpus_gate: formatter: $VERSION"
 
-python3 - "$REPO_ABS" "$ROOT/blood-fmt" "$SKIPS" <<'PY'
+python3 - "$REPO_ABS" "$BIN" "$SKIPS" <<'PY'
 import concurrent.futures
 import os
 import subprocess
