@@ -13,7 +13,7 @@ test "run --version prints version line and exits 0" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
         std.sys.Env.Test.push_arg("--version")
         assert run() == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.1.0\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.2.0\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
@@ -49,7 +49,7 @@ test "run help wins over version and version wins over unknown options" {
         std.sys.Env.Test.push_arg("--version")
         std.sys.Env.Test.push_arg("--bogus")
         assert run() == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.1.0\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.2.0\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }

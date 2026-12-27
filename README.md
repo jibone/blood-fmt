@@ -25,7 +25,7 @@ If there is now an official Blood formatter from the official Blood repository,
 
 ## Installation
 
-`blood-fmt` v0.1.0 is released for the platforms supported by the Blood
+`blood-fmt` v0.2.0 is released for the platforms supported by the Blood
 toolchain:
 
 | Platform                      | Release asset            |
@@ -353,22 +353,22 @@ under a private `@budget(max_heap_allocs: 128, max_buffer_copies: 4096)`
 wrapper. Native wall-clock benchmarks are reference baselines, not CI gates.
 
 Recorded baseline (2026-12-27, macOS arm64, Blood `0.0.21`, `blood-fmt`
-`0.1.0`):
+`0.2.0`):
 
 | End-to-end input (`tools/bench.sh`)                    |       Size |   Median |      Min |
 | ------------------------------------------------------ | ---------: | -------: | -------: |
-| `generated-1mb.blood` (normal)                         | 1,253,376 B | 29.38 ms | 27.80 ms |
-| `generated-block-strings.blood`                        |   734,534 B |  7.48 ms |  7.41 ms |
-| `generated-crlf.blood`                                 |   331,776 B |  9.38 ms |  8.91 ms |
-| `generated-blank-lines.blood`                          |   277,780 B | 10.46 ms | 10.46 ms |
-| `generated-long-line.blood`                            |   244,930 B |  9.22 ms |  9.13 ms |
-| `generated-comments.blood`                             |   230,803 B |  4.07 ms |  3.82 ms |
-| `generated-malformed.blood` (expected source error)    |   459,022 B |  6.22 ms |  6.08 ms |
-| `generated-nested.blood` (depth 4096)                  |     8,220 B |  3.32 ms |  3.18 ms |
+| `generated-1mb.blood` (normal)                         | 1,253,376 B | 28.90 ms | 28.29 ms |
+| `generated-block-strings.blood`                        |   734,534 B |  7.52 ms |  7.17 ms |
+| `generated-crlf.blood`                                 |   331,776 B |  9.34 ms |  9.32 ms |
+| `generated-blank-lines.blood`                          |   277,780 B | 10.16 ms |  9.98 ms |
+| `generated-long-line.blood`                            |   244,930 B |  8.94 ms |  8.88 ms |
+| `generated-comments.blood`                             |   230,803 B |  4.15 ms |  4.08 ms |
+| `generated-malformed.blood` (expected source error)    |   459,022 B |  6.41 ms |  6.35 ms |
+| `generated-nested.blood` (depth 4096)                  |     8,220 B |  3.19 ms |  2.94 ms |
 
 All `src/*.blood` and fixture files ran in about 2–4 ms each (dominated by
 process startup); the slowest valid input was the 1.25 MiB generated file at
-29.38 ms median, well inside the 500 ms budget.
+28.90 ms median, well inside the 500 ms budget.
 
 In-process `blood bench` baseline (median ns/iter): `bench_format_small`
 17,863 (1,224 B), `bench_format_medium` 1,057,880 (78,336 B),

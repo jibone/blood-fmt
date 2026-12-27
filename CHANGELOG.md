@@ -5,7 +5,7 @@ All notable changes to `blood-fmt` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-27
 
 ### Added
 
@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `--no-ignore` path-mode escape hatch to disable ignore files.
 - `fixtures/.bloodfmtignore` protecting golden `*.input.blood` inputs from
   self-formatting while keeping expected fixtures checked.
+- Seeded property/fuzz tests in `src/property_tests.blood` covering
+  idempotence, token/comment preservation, canonical postconditions, and clean
+  diagnostics for malformed and truncated inputs, plus a deterministic
+  token-pair spacing matrix.
+- CI gates for `blood lint`, stale references, expected-fixture discovery, and
+  self-formatting, plus a scheduled/manual `Corpus Gate` workflow against the
+  pinned `anomalyco/blood` reference checkout.
 - `blood bench` benchmark suite in `src/bench.blood` covering small/medium/large
   normal sources, CRLF, blank-line-heavy, comment/shebang-heavy, long-line,
   deeply nested delimiter, block-string/interpolation, malformed, lex-only, and
@@ -55,5 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Neovim/conform.nvim format-on-save documentation.
 - Unit, CLI, stdin, golden-fixture, and external corpus-gate tests.
 
-[Unreleased]: https://github.com/jibone/blood-fmt/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jibone/blood-fmt/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jibone/blood-fmt/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jibone/blood-fmt/releases/tag/v0.1.0
