@@ -315,6 +315,69 @@ Native failure messages include the fixture/sample index, mutation index, and
 seed, so a `--seed` run reproduces the case. Tape failures include the sample
 index and seed and print a shrunk `bt1_` replay token.
 
+### Benchmarks
+
+Performance has two complementary measurements:
+
+- In-process `blood bench` runs every `pub fn bench_*` in `src/bench.blood`
+  through `std.perf.Bencher`. The suite covers normal source at small/medium/
+  large sizes, CRLF, blank-line-heavy, comment/shebang-heavy, long-line,
+  deeply nested delimiters, long block strings/interpolations, malformed input,
+  plus lex-only and re-lex-verification-only runs over the large source. Use
+  `--save TAG` and `--compare TAG` to track regressions:
+
+  ```sh
+  blood bench
+  blood bench -k bench_format_large
+  blood bench --save baseline
+  blood bench --compare baseline
+  ```
+
+- `tools/bench.sh` builds a release binary into a temporary directory and
+  measures end-to-end `blood-fmt --stdin` wall time over `src/`, `fixtures/`,
+  and generated large/pathological files (~1 MiB normal source, long line,
+  blank lines, comments, CRLF, nested delimiters, block strings, malformed).
+  It exits non-zero if any valid input exceeds the 500 ms format-on-save
+  budget. `BENCH_ITERS` controls timed repetitions (default 3):
+
+  ```sh
+  tools/bench.sh
+  BENCH_ITERS=5 tools/bench.sh
+  ```
+
+`blood test` includes `src/perf_tests.blood`, which guards scaling without
+wall-clock assertions: it compares per-thread `heap_bytes()`/`heap_allocs()`
+deltas for doubled ordinary and deeply nested inputs and formats large shapes
+under a private `@budget(max_heap_allocs: 128, max_buffer_copies: 4096)`
+wrapper. Native wall-clock benchmarks are reference baselines, not CI gates.
+
+Recorded baseline (2026-12-27, macOS arm64, Blood `0.0.21`, `blood-fmt`
+`0.1.0`):
+
+| End-to-end input (`tools/bench.sh`)                    |       Size |   Median |      Min |
+| ------------------------------------------------------ | ---------: | -------: | -------: |
+| `generated-1mb.blood` (normal)                         | 1,253,376 B | 29.38 ms | 27.80 ms |
+| `generated-block-strings.blood`                        |   734,534 B |  7.48 ms |  7.41 ms |
+| `generated-crlf.blood`                                 |   331,776 B |  9.38 ms |  8.91 ms |
+| `generated-blank-lines.blood`                          |   277,780 B | 10.46 ms | 10.46 ms |
+| `generated-long-line.blood`                            |   244,930 B |  9.22 ms |  9.13 ms |
+| `generated-comments.blood`                             |   230,803 B |  4.07 ms |  3.82 ms |
+| `generated-malformed.blood` (expected source error)    |   459,022 B |  6.22 ms |  6.08 ms |
+| `generated-nested.blood` (depth 4096)                  |     8,220 B |  3.32 ms |  3.18 ms |
+
+All `src/*.blood` and fixture files ran in about 2–4 ms each (dominated by
+process startup); the slowest valid input was the 1.25 MiB generated file at
+29.38 ms median, well inside the 500 ms budget.
+
+In-process `blood bench` baseline (median ns/iter): `bench_format_small`
+17,863 (1,224 B), `bench_format_medium` 1,057,880 (78,336 B),
+`bench_format_large` 18,704,042 (1,253,376 B), `bench_lex_large` 2,524,604,
+`bench_verify_relex_large` 5,426,666, `bench_format_crlf` 540,607,
+`bench_format_blank_lines` 3,563,667, `bench_format_comments` 264,208,
+`bench_format_long_line` 1,008,932, `bench_format_nested_delimiters` 143,965
+(depth 1024), `bench_format_block_strings` 328,370,
+`bench_format_malformed` 780,609.
+
 ### Corpus gate
 
 The external corpus gate builds the formatter and runs it over every `.blood`

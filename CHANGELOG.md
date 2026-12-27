@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `--no-ignore` path-mode escape hatch to disable ignore files.
 - `fixtures/.bloodfmtignore` protecting golden `*.input.blood` inputs from
   self-formatting while keeping expected fixtures checked.
+- `blood bench` benchmark suite in `src/bench.blood` covering small/medium/large
+  normal sources, CRLF, blank-line-heavy, comment/shebang-heavy, long-line,
+  deeply nested delimiter, block-string/interpolation, malformed, lex-only, and
+  re-lex-verification shapes, plus `tools/bench.sh` for end-to-end wall-clock
+  measurements with a recorded baseline in the README.
+- Deterministic performance scaling and allocation-budget tests in
+  `src/perf_tests.blood` (per-thread `heap_bytes()`/`heap_allocs()` ratios and a
+  private `@budget` wrapper).
 
 ### Fixed
 
@@ -22,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `==` or `=>`, unary `-` with `>=`, or `.` with a fractional numeric literal
   such as `1.5`. These token pairs now keep a separating space so formatting
   remains token-preserving.
+- Removed quadratic delimiter-stack copying on closing delimiters by truncating
+  the stack in place instead of cloning its prefix, and reduced formatting
+  allocations by rendering into a preallocated `std.bytes.Bytes` buffer without
+  a filtered token copy and by comparing re-lexed tokens without temporary
+  vectors.
 
 ## [0.1.0] - 2026-12-26
 

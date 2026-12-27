@@ -26,19 +26,23 @@ pub fn format_source(src: str) -> Result<str, FormatError> {
 
 /// Render tokens and their inter-token trivia into formatted source.
 priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
-    let out = ""
-    if tokens.len() > 0 && tokens[0].kind is.Bom {
-        out.push(src[tokens[0].lo..tokens[0].hi])
+    let content_lo = if tokens.len() > 0 && tokens[0].kind is.Bom { 1u64 } else { 0u64 }
+    let content_hi = if tokens.len() > content_lo && tokens[tokens.len() - 1].kind is.Eof {
+        tokens.len() - 1u64
+    } else {
+        tokens.len()
+    }
+    let content: [Token] = tokens[content_lo..content_hi]
+    if content.len() == 0 {
+        if tokens.len() > 0 && tokens[0].kind is.Bom {
+            return.Ok(src[tokens[0].lo..tokens[0].hi].clone())
+        }
+        return.Ok("")
     }
 
-    let content: Vec<Token> = Vec.new()
-    for tok in tokens {
-        if is_content_token(tok.kind) {
-            content.push(tok)
-        }
-    }
-    if content.len() == 0 {
-        return.Ok(out)
+    let out = std.bytes.Bytes.with_capacity(src.len() + 64u64)
+    if tokens.len() > 0 && tokens[0].kind is.Bom {
+        out.push_str(src[tokens[0].lo..tokens[0].hi])
     }
 
     let newline = line_ending(src, tokens)
@@ -64,7 +68,7 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
             let emitted = if breaks > 1 { 2u64 } else { 1u64 }
             let b = 0u64
             while b < emitted {
-                out.push(newline)
+                out.push_str(newline)
                 b = b + 1
             }
         }
@@ -89,7 +93,7 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
                         .None
                 }
                 if space_between(src, prev_tok, tok, prev_prev, next_next, gap_had_space) {
-                    out.push(" ")
+                    out.push_str(" ")
                 }
             }
             push_token(mut out, src, tok)
@@ -106,8 +110,20 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
     }
 
     finish_delimiters(stack)?
-    out.push(newline)
-        .Ok(out)
+    out.push_str(newline)
+    render_output(move out)
+}
+
+/// Convert the rendered byte buffer back to `str` without copying.
+priv fn render_output(move out: std.bytes.Bytes) -> Result<str, FormatError> {
+    let text = try {
+        out.into_str()?
+    } catch {
+        std.Malformed {.. } => return.Err(.Internal {
+                detail: "formatted output is not valid UTF-8",
+        }),
+    }
+        .Ok(text)
 }
 
 /// Classify a line's code tokens before indentation is emitted.
@@ -162,18 +178,18 @@ priv fn analyze_line(src: str, toks: [Token], lo: u64, hi: u64) -> LineInfo {
     }
 }
 
-priv fn push_spaces(mut out: str, count: u64) {
+priv fn push_spaces(mut out: std.bytes.Bytes, count: u64) {
     let i = 0u64
     while i < count {
-        out.push(" ")
+        out.push_str(" ")
         i = i + 1
     }
 }
 
 /// Append a token's text, trimming trailing spaces/tabs on comments/shebangs.
-priv fn push_token(mut out: str, src: str, tok: Token) {
+priv fn push_token(mut out: std.bytes.Bytes, src: str, tok: Token) {
     let end = content_end(src, tok)
-    out.push(src[tok.lo..end])
+    out.push_str(src[tok.lo..end])
 }
 
 /// Verify that `out` re-lexes to the same token sequence as `src`: same kinds
@@ -189,28 +205,36 @@ priv fn verify_relex(src: str, before: [Token], out: str) -> Result<(), FormatEr
         }),
     }
 
-    let before_toks: Vec<Token> = Vec.new()
+    let before_count = 0u64
     for tok in before {
         if !(tok.kind is.Eof) {
-            before_toks.push(tok)
+            before_count = before_count + 1u64
         }
     }
-    let after_toks: Vec<Token> = Vec.new()
+    let after_count = 0u64
     for tok in after {
         if !(tok.kind is.Eof) {
-            after_toks.push(tok)
+            after_count = after_count + 1u64
         }
     }
 
-    if before_toks.len() != after_toks.len() {
+    if before_count != after_count {
         return.Err(.Internal {
-                detail: "token count changed from ${before_toks.len()} to ${after_toks.len()}",
+                detail: "token count changed from ${before_count} to ${after_count}",
         })
     }
+    let bi = 0u64
+    let ai = 0u64
     let i = 0u64
-    while i < before_toks.len() {
-        let a = before_toks[i]
-        let b = after_toks[i]
+    while i < before_count {
+        while before[bi].kind is.Eof {
+            bi = bi + 1u64
+        }
+        while after[ai].kind is.Eof {
+            ai = ai + 1u64
+        }
+        let a = before[bi]
+        let b = after[ai]
         if a.kind != b.kind {
             return.Err(.Internal {
                     detail: "token ${i} changed kind after formatting",
@@ -223,7 +247,9 @@ priv fn verify_relex(src: str, before: [Token], out: str) -> Result<(), FormatEr
                     detail: "token ${i} changed text after formatting",
             })
         }
-        i = i + 1
+        bi = bi + 1u64
+        ai = ai + 1u64
+        i = i + 1u64
     }
         .Ok(())
 }

@@ -106,7 +106,7 @@ priv fn update_delimiters(mut stack: Vec<OpenDelimiter>, src: str, tok: Token) -
                 message: "mismatched closing delimiter `$text` (expected `$want` for `$open` at byte ${top.at})",
         })
     }
-    stack = stack.slice(0, n - 1)
+    stack.truncate(n - 1)
         .Ok(())
 }
 
