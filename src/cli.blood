@@ -77,7 +77,7 @@ priv fn is_option_like(arg: str) -> bool {
 
 /// Version line printed by `--version` (kept in sync with `package.blood`).
 pub fn version_line() -> str {
-    "blood-fmt 0.1.0"
+    "blood-fmt 0.2.0"
 }
 
 /// Two-line synopsis printed in help and appended to usage errors.
