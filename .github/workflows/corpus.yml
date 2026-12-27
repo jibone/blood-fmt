@@ -1,0 +1,62 @@
+name: Corpus Gate
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_REF: 8e21fca5ff17b076b7e0f07ce73b66ee9ca4f054
+
+jobs:
+  corpus:
+    name: corpus gate on pinned anomalyco/blood
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Checkout reference blood checkout
+        uses: actions/checkout@v5
+        with:
+          repository: anomalyco/blood
+          ref: ${{ env.BLOOD_REF }}
+          path: .corpus/blood
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify reference checkout commit
+        run: |
+          actual="$(git -C .corpus/blood rev-parse HEAD)"
+          if [ "$actual" != "$BLOOD_REF" ]; then
+            echo "::error::reference checkout mismatch: got '$actual', expected '$BLOOD_REF'" >&2
+            exit 1
+          fi
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang
+
+      - name: Install Blood 0.0.21
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" \
+            https://github.com/anomalyco/blood/raw/v0.0.21/tools/install/install.sh
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.21
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Blood toolchain
+        run: blood --version
+
+      - name: Run corpus gate
+        run: ./tools/corpus_gate.sh .corpus/blood

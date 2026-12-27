@@ -170,6 +170,7 @@ The repository's `fixtures/.bloodfmtignore` ignores only `*.input.blood`, so
 rewriting the messy golden inputs.
 
 Use `--no-ignore` to disable `.bloodfmtignore` loading during directory walks.
+`.gitignore` files are not read; `.bloodfmtignore` is the only ignore file.
 
 ### Exit codes
 
@@ -380,10 +381,11 @@ In-process `blood bench` baseline (median ns/iter): `bench_format_small`
 
 ### Corpus gate
 
-The external corpus gate builds the formatter and runs it over every `.blood`
-file in an `anomalyco/blood` checkout, verifying success, idempotence, token
-and comment preservation (with an independent tokenizer), and `--check`
-agreement. Pass the checkout path as an argument or via `BLOOD_REPO`:
+The external corpus gate builds the formatter into a temporary directory and
+runs it over every `.blood` file in an `anomalyco/blood` checkout, verifying
+success, idempotence, token and comment preservation (with an independent
+tokenizer), and `--check` agreement. Pass the checkout path as an argument or
+via `BLOOD_REPO`:
 
 ```sh
 tools/corpus_gate.sh ../blood
@@ -394,6 +396,19 @@ BLOOD_REPO=../blood tools/corpus_gate.sh
 The recorded reference checkout is commit
 `8e21fca5ff17b076b7e0f07ce73b66ee9ca4f054`. Failures are only allowed for paths
 listed in `tools/corpus-skips.txt`; the goal is an empty skip list.
+
+The `Corpus Gate` GitHub Actions workflow (`.github/workflows/corpus.yml`) runs
+the same gate automatically every Monday and can be dispatched manually from
+the Actions tab. It checks out the pinned `anomalyco/blood` commit, verifies
+the commit matches `BLOOD_REF`, and runs `./tools/corpus_gate.sh` with the
+empty skip list. The job fails on any unskipped failure.
+
+To update the pinned reference checkout:
+
+1. Change `BLOOD_REF` in `.github/workflows/corpus.yml` and the commit above.
+2. Run `tools/corpus_gate.sh` locally against a checkout of the new commit (or
+   dispatch the workflow from a branch) and resolve or document any failures.
+3. Record the new pin and gate result in the release notes.
 
 ### Release checklist
 
@@ -407,9 +422,11 @@ them in the same change:
 - add a `CHANGELOG.md` entry and comparison link; the release workflow extracts
   release notes from the matching `## [<version>]` heading.
 
-Before tagging, run `blood check`, `blood test`, any phase acceptance checks, and
-`tools/corpus_gate.sh` against the pinned checkout. Then build a release binary
-and confirm its version matches the tag without the leading `v`:
+Before tagging, run `blood check`, `blood test`, `blood lint`, the stale-reference
+and expected-fixture checks, the self-format check, any phase acceptance checks,
+and a green `Corpus Gate` workflow run on `master` (or a recorded local
+`tools/corpus_gate.sh` run against the pinned checkout). Then build a release
+binary and confirm its version matches the tag without the leading `v`:
 
 ```sh
 blood build --release -o ./blood-fmt
