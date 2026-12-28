@@ -45,7 +45,7 @@ pub fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             2
         },
         .Stdin => run_stdin(),
-        .Format { check, no_ignore, paths } => run_path_mode(check, no_ignore, paths),
+        .Format { check, diff, no_ignore, paths } => run_path_mode(check, diff, no_ignore, paths),
     }
 }
 
@@ -68,8 +68,8 @@ priv fn raw_args_have_flag(args: [std.bytes.Bytes], flag: str) -> bool {
 }
 
 /// Path mode: collect files, format each independently, report diagnostics,
-/// and return 0 (clean), 1 (`--check` found changes), or 2 (any error).
-priv fn run_path_mode(check: bool, no_ignore: bool, paths: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+/// and return 0 (clean), 1 (`--check`/`--diff` found changes), or 2 (any error).
+priv fn run_path_mode(check: bool, diff: bool, no_ignore: bool, paths: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let requested: Vec<str> = []
     if paths.len() == 0 {
         requested.push(".")
@@ -90,11 +90,16 @@ priv fn run_path_mode(check: bool, no_ignore: bool, paths: [str]) -> u8 needs { 
         std.sys.Stdio.eprintln(format_diagnostic(diag.path, diag.message))
         had_error = true
     }
+    let report_only = check || diff
     for file in outcome.files {
-        match process_file(check, file.path) {
-            .Changed => {
+        match process_file(report_only, file.path) {
+            .Changed { original, formatted } => {
                 had_change = true
-                if check {
+                if diff {
+                    if write_stdout(unified_diff(file.path, original, formatted)) != 0 {
+                        had_error = true
+                    }
+                } else if check {
                     if write_stdout("${file.path}\n") != 0 {
                         had_error = true
                     }
@@ -110,7 +115,7 @@ priv fn run_path_mode(check: bool, no_ignore: bool, paths: [str]) -> u8 needs { 
 
     if had_error {
         2
-    } else if check && had_change {
+    } else if report_only && had_change {
         1
     } else {
         0
@@ -118,13 +123,13 @@ priv fn run_path_mode(check: bool, no_ignore: bool, paths: [str]) -> u8 needs { 
 }
 
 priv enum FileOutcome {
-    Changed,
+    Changed { original: str, formatted: str },
     Unchanged,
     Failed { line: str },
 }
 
-/// Read, format, verify, and (unless `--check`) write one file.
-priv fn process_file(check: bool, path: str) -> FileOutcome needs { std.sys.Fs } {
+/// Read, format, verify, and (unless report-only) write one file.
+priv fn process_file(report_only: bool, path: str) -> FileOutcome needs { std.sys.Fs } {
     let src: str = try {
         std.sys.Fs.read_text(path)?
     } catch {
@@ -139,15 +144,15 @@ priv fn process_file(check: bool, path: str) -> FileOutcome needs { std.sys.Fs }
     if formatted == src {
         return.Unchanged
     }
-    if check {
-        return.Changed
+    if report_only {
+        return.Changed { original: src, formatted: formatted }
     }
     try {
         write_in_place(path, formatted)?
     } catch {
         std.sys.IoError { kind,.. } => return.Failed { line: format_io_diagnostic(path, kind) },
     }
-        .Changed
+        .Changed { original: src, formatted: formatted }
 }
 
 /// Write `text` through `path` in place (open with truncate, then write), which
