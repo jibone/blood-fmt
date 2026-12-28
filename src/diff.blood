@@ -1,0 +1,836 @@
+/// Internal line-based diff engine and unified-diff renderer (M2.1a).
+///
+/// Lines are split on `\r\n`, `\n`, and lone `\r`, matching the formatter's
+/// line-ending contract (`gap_break_count` / `source_position`). A line's
+/// identity includes its terminator, so CRLF/LF changes and a missing final
+/// newline are reported as changes.
+///
+/// The edit script is a deterministic minimal Myers O(ND) diff using the
+/// linear-space divide-and-conquer middle-snake search with common prefix and
+/// suffix trimming. A deterministic work budget falls back to replacing the
+/// trimmed middle block (delete all old lines, insert all new lines) for
+/// pathological inputs; the output remains a valid unified diff.
+///
+/// Unified diff output rules:
+/// - headers are `--- a/<path>` and `+++ b/<path>`, with no timestamps, using
+///   LF line endings;
+/// - paths containing control bytes, `"`, or `\` are C-quoted with `\\`
+///   escapes and `\xHH` for other control bytes; spaces and UTF-8 stay raw;
+/// - hunk headers are `@@ -start,count +start,count @@` (`,1` omitted, `,0`
+///   kept with the line before the range as start);
+/// - changes separated by at most `2 * context_lines` unchanged lines merge
+///   into one hunk, and contiguous change blocks list deletions before
+///   insertions;
+/// - CRLF- and lone-CR-terminated rows render with `\r` before the diff
+///   newline; a line without a final newline emits
+///   `\ No newline at end of file` after its row.
+namespace blood_fmt
+
+/// Default number of unchanged context lines in a unified diff hunk.
+pub const DEFAULT_CONTEXT_LINES: u64 = 3u64
+
+/// Deterministic bound on line-search work before falling back to block
+/// replacement for one diff.
+priv const DIFF_WORK_LIMIT: u64 = 4_000_000u64
+
+/// Hex digits used by quoted path escapes.
+priv const DIFF_HEX_DIGITS: [str; 16] = [
+    "0", "1", "2", "3", "4", "5", "6", "7",
+    "8", "9", "a", "b", "c", "d", "e", "f",
+]
+
+/// Options for unified-diff generation.
+@derive(Eq, Copy)
+pub struct DiffOptions {
+    /// Unchanged lines included around each change.
+    pub context_lines: u64,
+}
+
+@derive(Eq, Copy)
+priv enum LineEnding {
+    NoBreak,
+    Lf,
+    Crlf,
+    Cr,
+}
+
+@derive(Eq, Copy)
+priv struct DiffLine {
+    lo: u64,
+    content_hi: u64,
+    hi: u64,
+    ending: LineEnding,
+}
+
+@derive(Eq, Copy)
+priv enum DiffOp {
+    Equal { old_index: u64, new_index: u64 },
+    Delete { old_index: u64 },
+    Insert { new_index: u64 },
+}
+
+@derive(Eq, Copy)
+priv enum DiffTask {
+    Range { old_lo: u64, old_hi: u64, new_lo: u64, new_hi: u64 },
+    EqualRun { old_lo: u64, new_lo: u64, len: u64 },
+}
+
+priv struct DiffWorkspace {
+    forward: Vec<i64>,
+    reverse: Vec<i64>,
+    offset: i64,
+    work: u64,
+}
+
+/// Render a unified diff for `before` -> `after` with three context lines.
+/// Returns the empty string when the inputs are byte-identical.
+priv fn unified_diff(path: str, before: str, after: str) -> str {
+    unified_diff_with(path, before, after, DiffOptions { context_lines: DEFAULT_CONTEXT_LINES })
+}
+
+/// Render a unified diff for `before` -> `after` with explicit options.
+/// Returns the empty string when the inputs are byte-identical.
+priv fn unified_diff_with(path: str, before: str, after: str, options: DiffOptions) -> str {
+    if before == after {
+        return ""
+    }
+    let old_lines = split_diff_lines(before)
+    let new_lines = split_diff_lines(after)
+    let raw_ops = diff_line_ops(
+        before,
+        old_lines.view_of(),
+        after,
+        new_lines.view_of(),
+        DIFF_WORK_LIMIT,
+    )
+    let ops = normalize_ops(raw_ops.view_of())
+    let out = render_unified(
+        path,
+        before,
+        old_lines.view_of(),
+        after,
+        new_lines.view_of(),
+        ops.view_of(),
+        options.context_lines,
+    )
+    let text = try {
+        out.into_str()?
+    } catch {
+        std.Malformed {.. } => return "",
+    }
+    text
+}
+
+/// Split `src` into line spans on `\r\n`, `\n`, and lone `\r`.
+priv fn split_diff_lines(src: str) -> Vec<DiffLine> {
+    let lines: Vec<DiffLine> = []
+    let bytes: [u8] = src
+    let n: u64 = bytes.len
+    let i = 0u64
+    while i < n {
+        let start = i
+        while i < n && bytes[i] != '\n' && bytes[i] != '\r' {
+            i = i + 1u64
+        }
+        let content_hi = i
+        let ending = LineEnding.NoBreak
+        if i < n {
+            if bytes[i] == '\r' {
+                if i + 1u64 < n && bytes[i + 1u64] == '\n' {
+                    i = i + 2u64
+                    ending = LineEnding.Crlf
+                } else {
+                    i = i + 1u64
+                    ending = LineEnding.Cr
+                }
+            } else {
+                i = i + 1u64
+                ending = LineEnding.Lf
+            }
+        }
+        lines.push(DiffLine {
+                lo: start,
+                content_hi: content_hi,
+                hi: i,
+                ending: ending,
+        })
+    }
+    lines
+}
+
+/// Whether two lines have identical raw bytes, including terminators.
+priv fn diff_lines_equal(
+    a_src: str,
+    a_lines: [DiffLine],
+    a_index: u64,
+    b_src: str,
+    b_lines: [DiffLine],
+    b_index: u64,
+) -> bool {
+    let a = a_lines[a_index]
+    let b = b_lines[b_index]
+    if a.hi - a.lo != b.hi - b.lo {
+        return false
+    }
+    a_src[a.lo..a.hi] == b_src[b.lo..b.hi]
+}
+
+/// Compute a line edit script between `old_lines` and `new_lines`, bounded by
+/// `work_limit` search steps. Falls back to delete-all/insert-all for a range
+/// whose middle-snake search exhausts the budget.
+priv fn diff_line_ops(
+    old_src: str,
+    old_lines: [DiffLine],
+    new_src: str,
+    new_lines: [DiffLine],
+    work_limit: u64,
+) -> Vec<DiffOp> {
+    let ops: Vec<DiffOp> = []
+    let total = old_lines.len() + new_lines.len()
+    if total == 0u64 {
+        return ops
+    }
+    let scratch_len = total * 2u64 + 3u64
+    let forward: Vec<i64> = Vec.with_capacity(scratch_len)
+    let reverse: Vec<i64> = Vec.with_capacity(scratch_len)
+    let z = 0u64
+    while z < scratch_len {
+        forward.push(0i64)
+        reverse.push(0i64)
+        z = z + 1u64
+    }
+    let ws = DiffWorkspace {
+        forward: forward,
+        reverse: reverse,
+        offset: total.to_i64() + 1i64,
+        work: work_limit,
+    }
+
+    let tasks: Vec<DiffTask> = []
+    tasks.push(DiffTask.Range {
+            old_lo: 0u64,
+            old_hi: old_lines.len(),
+            new_lo: 0u64,
+            new_hi: new_lines.len(),
+    })
+    while tasks.len() > 0u64 {
+        let task = tasks[tasks.len() - 1u64]
+        tasks.truncate(tasks.len() - 1u64)
+        match task {
+            .EqualRun { old_lo, new_lo, len } => {
+                let t = 0u64
+                while t < len {
+                    ops.push(DiffOp.Equal { old_index: old_lo + t, new_index: new_lo + t })
+                    t = t + 1u64
+                }
+            },
+            .Range { old_lo, old_hi, new_lo, new_hi } => {
+                let oa = old_lo
+                let na = new_lo
+                let ob = old_hi
+                let nb = new_hi
+
+                while oa < ob && na < nb
+                    && diff_lines_equal(old_src, old_lines, oa, new_src, new_lines, na)
+                {
+                    ops.push(DiffOp.Equal { old_index: oa, new_index: na })
+                    oa = oa + 1u64
+                    na = na + 1u64
+                }
+
+                let suffix = 0u64
+                while oa + suffix < ob && na + suffix < nb
+                    && diff_lines_equal(
+                    old_src,
+                    old_lines,
+                    ob - 1u64 - suffix,
+                    new_src,
+                    new_lines,
+                    nb - 1u64 - suffix,
+                )
+                {
+                    suffix = suffix + 1u64
+                }
+                let om_hi = ob - suffix
+                let nm_hi = nb - suffix
+
+                if oa == om_hi && na == nm_hi {
+                    emit_equal_run(mut ops, om_hi, nm_hi, suffix)
+                } else if oa == om_hi {
+                    let ii = na
+                    while ii < nm_hi {
+                        ops.push(DiffOp.Insert { new_index: ii })
+                        ii = ii + 1u64
+                    }
+                    emit_equal_run(mut ops, om_hi, nm_hi, suffix)
+                } else if na == nm_hi {
+                    let di = oa
+                    while di < om_hi {
+                        ops.push(DiffOp.Delete { old_index: di })
+                        di = di + 1u64
+                    }
+                    emit_equal_run(mut ops, om_hi, nm_hi, suffix)
+                } else {
+                    match find_middle_split(
+                        old_src,
+                        old_lines,
+                        oa,
+                        om_hi - oa,
+                        new_src,
+                        new_lines,
+                        na,
+                        nm_hi - na,
+                        mut ws,
+                    ) {
+                        .Some(pair) => {
+                            let sx = pair.0
+                            let sy = pair.1
+                            if suffix > 0u64 {
+                                tasks.push(DiffTask.EqualRun {
+                                        old_lo: om_hi,
+                                        new_lo: nm_hi,
+                                        len: suffix,
+                                })
+                            }
+                            let r_old_lo = oa + sx
+                            let r_new_lo = na + sy
+                            if r_old_lo < om_hi || r_new_lo < nm_hi {
+                                tasks.push(DiffTask.Range {
+                                        old_lo: r_old_lo,
+                                        old_hi: om_hi,
+                                        new_lo: r_new_lo,
+                                        new_hi: nm_hi,
+                                })
+                            }
+                            if oa < r_old_lo || na < r_new_lo {
+                                tasks.push(DiffTask.Range {
+                                        old_lo: oa,
+                                        old_hi: r_old_lo,
+                                        new_lo: na,
+                                        new_hi: r_new_lo,
+                                })
+                            }
+                        },
+                        .None => {
+                            let di = oa
+                            while di < om_hi {
+                                ops.push(DiffOp.Delete { old_index: di })
+                                di = di + 1u64
+                            }
+                            let ii = na
+                            while ii < nm_hi {
+                                ops.push(DiffOp.Insert { new_index: ii })
+                                ii = ii + 1u64
+                            }
+                            emit_equal_run(mut ops, om_hi, nm_hi, suffix)
+                        },
+                    }
+                }
+            },
+        }
+    }
+    ops
+}
+
+priv fn emit_equal_run(mut ops: Vec<DiffOp>, old_lo: u64, new_lo: u64, len: u64) {
+    let t = 0u64
+    while t < len {
+        ops.push(DiffOp.Equal { old_index: old_lo + t, new_index: new_lo + t })
+        t = t + 1u64
+    }
+}
+
+/// Find a split point inside a trimmed middle range, or return `.None` when
+/// the work budget is exhausted.
+///
+/// Forward search stores max `x` per diagonal `k = x - y` in `ws.forward`.
+/// Reverse search runs the same forward search over reversed lines, storing
+/// max `u` per reversed diagonal `k' = u - v` in `ws.reverse`; its original
+/// coordinate is `x = n - u` on original diagonal `k = delta - k'`. The first
+/// overlapping frontier (forward `d` + reverse `d` for even `delta`, forward
+/// `d` + reverse `d - 1` for odd `delta`) yields a valid split vertex.
+priv fn find_middle_split(
+    old_src: str,
+    old_lines: [DiffLine],
+    old_lo: u64,
+    old_len: u64,
+    new_src: str,
+    new_lines: [DiffLine],
+    new_lo: u64,
+    new_len: u64,
+    mut ws: DiffWorkspace,
+) -> Option<(u64, u64)> {
+    let n = old_len.to_i64()
+    let m = new_len.to_i64()
+    let delta = n - m
+    let odd = (delta % 2i64) != 0i64
+    let max_d = (n + m + 1i64) / 2i64
+    let off = ws.offset
+    ws.forward[(off + 1i64).to_u64()] = 0i64
+    ws.reverse[(off + 1i64).to_u64()] = 0i64
+
+    let d = 0i64
+    while d <= max_d {
+        let k = -d
+        while k <= d {
+            if ws.work == 0u64 {
+                return.None
+            }
+            ws.work = ws.work - 1u64
+            let x0: i64 = if k == -d
+                || (k != d
+                && ws.forward[(off + k - 1i64).to_u64()]
+                < ws.forward[(off + k + 1i64).to_u64()])
+            {
+                ws.forward[(off + k + 1i64).to_u64()]
+            } else {
+                ws.forward[(off + k - 1i64).to_u64()] + 1i64
+            }
+            let x = snake_forward(
+                old_src,
+                old_lines,
+                old_lo,
+                new_src,
+                new_lines,
+                new_lo,
+                n,
+                m,
+                x0,
+                k,
+                mut ws,
+            )
+            ws.forward[(off + k).to_u64()] = x
+            if odd && d > 0i64 {
+                let kr = delta - k
+                if kr >= -(d - 1i64) && kr <= d - 1i64 {
+                    let u = ws.reverse[(off + kr).to_u64()]
+                    let x_rev_min = n - u
+                    if x >= x_rev_min {
+                        match choose_split(n, m, k, x, x_rev_min) {
+                            .Some(point) => return.Some(point),
+                            .None => {},
+                        }
+                    }
+                }
+            }
+            k = k + 2i64
+        }
+
+        let kr = -d
+        while kr <= d {
+            if ws.work == 0u64 {
+                return.None
+            }
+            ws.work = ws.work - 1u64
+            let u0: i64 = if kr == -d
+                || (kr != d
+                && ws.reverse[(off + kr - 1i64).to_u64()]
+                < ws.reverse[(off + kr + 1i64).to_u64()])
+            {
+                ws.reverse[(off + kr + 1i64).to_u64()]
+            } else {
+                ws.reverse[(off + kr - 1i64).to_u64()] + 1i64
+            }
+            let u = snake_reverse(
+                old_src,
+                old_lines,
+                old_lo,
+                new_src,
+                new_lines,
+                new_lo,
+                n,
+                m,
+                u0,
+                kr,
+                mut ws,
+            )
+            ws.reverse[(off + kr).to_u64()] = u
+            if !odd {
+                let kf = delta - kr
+                if kf >= -d && kf <= d {
+                    let x_f = ws.forward[(off + kf).to_u64()]
+                    let x_rev_min = n - u
+                    if x_f >= x_rev_min {
+                        match choose_split(n, m, kf, x_f, x_rev_min) {
+                            .Some(point) => return.Some(point),
+                            .None => {},
+                        }
+                    }
+                }
+            }
+            kr = kr + 2i64
+        }
+        d = d + 1i64
+    }
+        .None
+}
+
+/// Extend a forward snake from local position `(x0, x0 - k)`.
+priv fn snake_forward(
+    old_src: str,
+    old_lines: [DiffLine],
+    old_lo: u64,
+    new_src: str,
+    new_lines: [DiffLine],
+    new_lo: u64,
+    n: i64,
+    m: i64,
+    x0: i64,
+    k: i64,
+    mut ws: DiffWorkspace,
+) -> i64 {
+    let x = x0
+    let y = x0 - k
+    while x < n && y < m {
+        if ws.work == 0u64 {
+            break
+        }
+        ws.work = ws.work - 1u64
+        let old_index = old_lo + x.to_u64()
+        let new_index = new_lo + y.to_u64()
+        if !diff_lines_equal(old_src, old_lines, old_index, new_src, new_lines, new_index) {
+            break
+        }
+        x = x + 1i64
+        y = y + 1i64
+    }
+    x
+}
+
+/// Extend a reverse snake on reversed lines from local `(u0, u0 - kr)`.
+priv fn snake_reverse(
+    old_src: str,
+    old_lines: [DiffLine],
+    old_lo: u64,
+    new_src: str,
+    new_lines: [DiffLine],
+    new_lo: u64,
+    n: i64,
+    m: i64,
+    u0: i64,
+    kr: i64,
+    mut ws: DiffWorkspace,
+) -> i64 {
+    let u = u0
+    let v = u0 - kr
+    while u < n && v < m {
+        if ws.work == 0u64 {
+            break
+        }
+        ws.work = ws.work - 1u64
+        let old_index = old_lo + (n - 1i64 - u).to_u64()
+        let new_index = new_lo + (m - 1i64 - v).to_u64()
+        if !diff_lines_equal(old_src, old_lines, old_index, new_src, new_lines, new_index) {
+            break
+        }
+        u = u + 1i64
+        v = v + 1i64
+    }
+    u
+}
+
+/// Pick a valid split vertex on the overlapping diagonal. Prefers the reverse
+/// frontier (balanced split) and avoids the range endpoints.
+priv fn choose_split(n: i64, m: i64, k: i64, x_f: i64, x_rev_min: i64) -> Option<(u64, u64)> {
+    if x_f < x_rev_min {
+        return.None
+    }
+    if split_is_valid(n, m, k, x_rev_min) {
+        return.Some((x_rev_min.to_u64(), (x_rev_min - k).to_u64()))
+    }
+    if x_f != x_rev_min && split_is_valid(n, m, k, x_f) {
+        return.Some((x_f.to_u64(), (x_f - k).to_u64()))
+    }
+    let x = x_rev_min + 1i64
+    while x < x_f {
+        if split_is_valid(n, m, k, x) {
+            return.Some((x.to_u64(), (x - k).to_u64()))
+        }
+        x = x + 1i64
+    }
+        .None
+}
+
+priv fn split_is_valid(n: i64, m: i64, k: i64, x: i64) -> bool {
+    let y = x - k
+    if x < 0i64 || x > n || y < 0i64 || y > m {
+        return false
+    }
+    if x == 0i64 && y == 0i64 {
+        return false
+    }
+    if x == n && y == m {
+        return false
+    }
+    true
+}
+
+/// Reorder contiguous non-equal runs so deletions precede insertions.
+priv fn normalize_ops(ops: [DiffOp]) -> Vec<DiffOp> {
+    let out: Vec<DiffOp> = Vec.with_capacity(ops.len())
+    let deletes: Vec<u64> = []
+    let inserts: Vec<u64> = []
+    let i = 0u64
+    while i < ops.len() {
+        match ops[i] {
+            .Equal { old_index, new_index } => {
+                append_pending(mut out, mut deletes, mut inserts)
+                out.push(DiffOp.Equal { old_index: old_index, new_index: new_index })
+            },
+            .Delete { old_index } => deletes.push(old_index),
+            .Insert { new_index } => inserts.push(new_index),
+        }
+        i = i + 1u64
+    }
+    append_pending(mut out, mut deletes, mut inserts)
+    out
+}
+
+priv fn append_pending(mut out: Vec<DiffOp>, mut deletes: Vec<u64>, mut inserts: Vec<u64>) {
+    let i = 0u64
+    while i < deletes.len() {
+        out.push(DiffOp.Delete { old_index: deletes[i] })
+        i = i + 1u64
+    }
+    let j = 0u64
+    while j < inserts.len() {
+        out.push(DiffOp.Insert { new_index: inserts[j] })
+        j = j + 1u64
+    }
+    deletes.clear()
+    inserts.clear()
+}
+
+/// Render headers, hunks, and context for already-normalized `ops`.
+priv fn render_unified(
+    path: str,
+    old_src: str,
+    old_lines: [DiffLine],
+    new_src: str,
+    new_lines: [DiffLine],
+    ops: [DiffOp],
+    context: u64,
+) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(old_src.len() + new_src.len() + 256u64)
+    let op_count = ops.len()
+    let old_prefix: Vec<u64> = Vec.with_capacity(op_count + 1u64)
+    let new_prefix: Vec<u64> = Vec.with_capacity(op_count + 1u64)
+    old_prefix.push(0u64)
+    new_prefix.push(0u64)
+    let old_seen = 0u64
+    let new_seen = 0u64
+    let p = 0u64
+    while p < op_count {
+        match ops[p] {
+            .Equal {.. } => {
+                old_seen = old_seen + 1u64
+                new_seen = new_seen + 1u64
+            },
+            .Delete {.. } => old_seen = old_seen + 1u64,
+            .Insert {.. } => new_seen = new_seen + 1u64,
+        }
+        old_prefix.push(old_seen)
+        new_prefix.push(new_seen)
+        p = p + 1u64
+    }
+
+    let wrote_header = false
+    let have_hunk = false
+    let h_start = 0u64
+    let h_end = 0u64
+    let prev_block_end = 0u64
+    let i = 0u64
+    while i < op_count {
+        while i < op_count && ops[i] is.Equal {
+            i = i + 1u64
+        }
+        if i >= op_count {
+            break
+        }
+        let block_start = i
+        while i < op_count && !(ops[i] is.Equal) {
+            i = i + 1u64
+        }
+        let block_end = i
+        if !have_hunk {
+            h_start = block_start - min_u64(context, block_start)
+            h_end = block_end + min_u64(context, op_count - block_end)
+            have_hunk = true
+        } else {
+            let gap = block_start - prev_block_end
+            if context >= (gap + 1u64) / 2u64 {
+                let end = block_end + min_u64(context, op_count - block_end)
+                if end > h_end {
+                    h_end = end
+                }
+            } else {
+                if !wrote_header {
+                    push_diff_headers(mut out, path)
+                    wrote_header = true
+                }
+                render_hunk(
+                    mut out,
+                    old_src,
+                    old_lines,
+                    new_src,
+                    new_lines,
+                    ops,
+                    old_prefix.view_of(),
+                    new_prefix.view_of(),
+                    h_start,
+                    h_end,
+                )
+                h_start = block_start - min_u64(context, block_start)
+                h_end = block_end + min_u64(context, op_count - block_end)
+            }
+        }
+        prev_block_end = block_end
+    }
+
+    if have_hunk {
+        if !wrote_header {
+            push_diff_headers(mut out, path)
+        }
+        render_hunk(
+            mut out,
+            old_src,
+            old_lines,
+            new_src,
+            new_lines,
+            ops,
+            old_prefix.view_of(),
+            new_prefix.view_of(),
+            h_start,
+            h_end,
+        )
+    }
+    out
+}
+
+priv fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+priv fn render_hunk(
+    mut out: std.bytes.Bytes,
+    old_src: str,
+    old_lines: [DiffLine],
+    new_src: str,
+    new_lines: [DiffLine],
+    ops: [DiffOp],
+    old_prefix: [u64],
+    new_prefix: [u64],
+    start: u64,
+    end: u64,
+) {
+    let old_before = old_prefix[start]
+    let old_count = old_prefix[end] - old_before
+    let new_before = new_prefix[start]
+    let new_count = new_prefix[end] - new_before
+    let old_start = if old_count == 0u64 { old_before } else { old_before + 1u64 }
+    let new_start = if new_count == 0u64 { new_before } else { new_before + 1u64 }
+
+    out.push_str("@@ -")
+    push_range_numbers(mut out, old_start, old_count)
+    out.push_str(" +")
+    push_range_numbers(mut out, new_start, new_count)
+    out.push_str(" @@\n")
+
+    let i = start
+    while i < end {
+        match ops[i] {
+            .Equal { old_index,.. } => {
+                push_diff_row(mut out, old_src, old_lines[old_index], " ")
+            },
+            .Delete { old_index } => {
+                push_diff_row(mut out, old_src, old_lines[old_index], "-")
+            },
+            .Insert { new_index } => {
+                push_diff_row(mut out, new_src, new_lines[new_index], "+")
+            },
+        }
+        i = i + 1u64
+    }
+}
+
+priv fn push_range_numbers(mut out: std.bytes.Bytes, start: u64, count: u64) {
+    out.push_u64(start)
+    if count != 1u64 {
+        out.push_str(",")
+        out.push_u64(count)
+    }
+}
+
+priv fn push_diff_row(mut out: std.bytes.Bytes, src: str, line: DiffLine, prefix: str) {
+    out.push_str(prefix)
+    out.push_str(src[line.lo..line.content_hi])
+    match line.ending {
+        .NoBreak => {
+            out.push_str("\n")
+            out.push_str("\\ No newline at end of file\n")
+        },
+        .Lf => out.push_str("\n"),
+        .Crlf => out.push_str("\r\n"),
+        .Cr => out.push_str("\r\n"),
+    }
+}
+
+priv fn push_diff_headers(mut out: std.bytes.Bytes, path: str) {
+    push_diff_header(mut out, "--- ", "a/", path)
+    push_diff_header(mut out, "+++ ", "b/", path)
+}
+
+priv fn push_diff_header(mut out: std.bytes.Bytes, marker: str, dir: str, path: str) {
+    out.push_str(marker)
+    let quote = diff_path_needs_quoting(path)
+    if quote {
+        out.push_str("\"")
+    }
+    out.push_str(dir)
+    if quote {
+        push_escaped_diff_path(mut out, path)
+        out.push_str("\"")
+    } else {
+        out.push_str(path)
+    }
+    out.push_str("\n")
+}
+
+priv fn diff_path_needs_quoting(path: str) -> bool {
+    let bytes: [u8] = path
+    let i = 0u64
+    while i < bytes.len {
+        let b = bytes[i]
+        if b < 0x20u8 || b == 0x7Fu8 || b == '"' || b == '\\' {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn push_escaped_diff_path(mut out: std.bytes.Bytes, path: str) {
+    let bytes: [u8] = path
+    let i = 0u64
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == '\\' {
+            out.push_str("\\\\")
+        } else if b == '"' {
+            out.push_str("\\\"")
+        } else if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else if b < 0x20u8 || b == 0x7Fu8 {
+            out.push_str("\\x")
+            out.push_str(DIFF_HEX_DIGITS[((b >> 4u8) & 0x0Fu8).to_u64()])
+            out.push_str(DIFF_HEX_DIGITS[(b & 0x0Fu8).to_u64()])
+        } else {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+}
