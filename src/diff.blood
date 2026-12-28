@@ -84,7 +84,7 @@ priv struct DiffWorkspace {
 
 /// Render a unified diff for `before` -> `after` with three context lines.
 /// Returns the empty string when the inputs are byte-identical.
-priv fn unified_diff(path: str, before: str, after: str) -> str {
+pub fn unified_diff(path: str, before: str, after: str) -> str {
     unified_diff_with(path, before, after, DiffOptions { context_lines: DEFAULT_CONTEXT_LINES })
 }
 

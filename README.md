@@ -133,10 +133,18 @@ blood-fmt --stdin
 | ----------------- | --------------------------------------------------------------------------------------- |
 | `--stdin`         | Read source from stdin and write formatted source to stdout. No path arguments allowed. |
 | `--check`         | Path mode only. Do not write files; print files that would change.                      |
+| `--diff`          | Path mode only. Do not write files; print unified diffs of changes. Implies `--check` semantics. |
 | `--no-ignore`     | Path mode only. Do not read `.bloodfmtignore` files during directory walks.             |
 | `-h`, `--help`    | Print usage to stdout and exit 0.                                                       |
 | `-V`, `--version` | Print the version to stdout and exit 0.                                                 |
 | `--`              | End of options; remaining arguments are paths.                                          |
+
+`--diff` prints deterministic unified diffs (no timestamps, three context lines)
+for files that would change, in walk order, and leaves files untouched. It exits
+`1` when diffs are printed and `0` when clean; errors are written to stderr and
+force exit `2` even if other files produced diffs. `--diff` cannot be combined
+with `--stdin`; when combined with `--check`, diff output takes precedence over
+the path list.
 
 ### Ignore files
 
@@ -192,6 +200,7 @@ blood-fmt src/main.blood      # format one file in place
 blood-fmt src                 # format a directory tree
 blood-fmt                     # format the current directory tree
 blood-fmt --check src         # CI/pre-commit: list files that would change
+blood-fmt --diff src          # show unified diffs without writing
 blood-fmt --stdin < file.blood
 ```
 

@@ -5,6 +5,14 @@ All notable changes to `blood-fmt` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `--diff` path-mode flag printing deterministic unified diffs without writing
+  files, with standard exit codes, deterministic walk-order output, and a usage
+  error when combined with `--stdin`.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

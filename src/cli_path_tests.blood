@@ -182,7 +182,7 @@ test "path mode writes through symlinks, preserves permissions, and skips unchan
         let mode_before = std.sys.Fs.stat(target)?.mode & 511u16
         std.sys.Fs.symlink(target, link)?
 
-        assert run_path_mode(false, false, [link.clone()]) == 0
+        assert run_path_mode(false, false, false, [link.clone()]) == 0
         assert std.sys.Fs.stat(link)?.kind is std.sys.FileKind.Symlink
         assert std.sys.Fs.stat(target)?.kind is std.sys.FileKind.File
         assert (std.sys.Fs.stat(target)?.mode & 511u16) == mode_before
@@ -190,7 +190,7 @@ test "path mode writes through symlinks, preserves permissions, and skips unchan
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()? == ""
 
-        assert run_path_mode(true, false, [link.clone()]) == 0
+        assert run_path_mode(true, false, false, [link.clone()]) == 0
         assert std.sys.Stdio.Capture.stdout_text()? == ""
 
         let ro = std.r#test.TempDir.join(dir, "readonly.blood")?
@@ -203,7 +203,7 @@ test "path mode writes through symlinks, preserves permissions, and skips unchan
             defer std.sys.Fs.close_quiet(move ro_fd)
             std.sys.Fs.write_all(ro_fd, std.bytes.of_str("fn main() {}\n"))?
         }
-        assert run_path_mode(false, false, [ro.clone()]) == 0
+        assert run_path_mode(false, false, false, [ro.clone()]) == 0
         assert std.sys.Fs.read_text(ro)? == "fn main() {}\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
@@ -225,7 +225,7 @@ test "path mode reports write failures and leaves the file untouched on disk" {
             std.sys.Fs.write_all(fd, std.bytes.of_str("fn main ()  {}\n"))?
         }
 
-        assert run_path_mode(false, false, [path.clone()]) == 2
+        assert run_path_mode(false, false, false, [path.clone()]) == 2
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()?
             == "blood-fmt: ${path}: Permission denied\n"
@@ -285,5 +285,102 @@ test "path mode reports invalid ignore files and exits 2" {
         assert run() == 2
         assert std.sys.Stdio.Capture.stdout_text()? == "a.blood\n"
         assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: .bloodfmtignore: invalid UTF-8\n"
+    }
+}
+
+test "path mode --diff prints a unified diff and does not write changed files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file("a.blood", "let x=1\n")?
+        std.sys.Env.Test.push_arg("--diff")
+
+        assert run() == 1
+        assert std.sys.Stdio.Capture.stdout_text()?
+            == "--- a/a.blood\n+++ b/a.blood\n@@ -1 +1 @@\n-let x=1\n+let x = 1\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Fs.read_text("a.blood")? == "let x=1\n"
+    }
+}
+
+test "path mode --diff exits 0 and prints nothing when files are clean" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file("a.blood", "let x = 1\n")?
+        std.sys.Env.Test.push_arg("--diff")
+
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "path mode --diff prints multiple files in deterministic walk order" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file("z.blood", "let z=1\n")?
+        cli_write_file("a.blood", "let a=1\n")?
+        std.sys.Env.Test.push_arg("--diff")
+
+        let a_diff = "--- a/a.blood\n+++ b/a.blood\n@@ -1 +1 @@\n-let a=1\n+let a = 1\n"
+        let z_diff = "--- a/z.blood\n+++ b/z.blood\n@@ -1 +1 @@\n-let z=1\n+let z = 1\n"
+        assert run() == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "${a_diff}${z_diff}"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Fs.read_text("a.blood")? == "let a=1\n"
+        assert std.sys.Fs.read_text("z.blood")? == "let z=1\n"
+    }
+}
+
+test "path mode --diff with a source error prints the diff, reports the error, and exits 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file("a.blood", "fn main ()  {}\n")?
+        cli_write_file("bad.blood", ")\n")?
+        std.sys.Env.Test.push_arg("--diff")
+
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()?
+            == "--- a/a.blood\n+++ b/a.blood\n@@ -1 +1 @@\n-fn main ()  {}\n+fn main() {}\n"
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n"
+        assert std.sys.Fs.read_text("a.blood")? == "fn main ()  {}\n"
+        assert std.sys.Fs.read_text("bad.blood")? == ")\n"
+    }
+}
+
+test "path mode --diff --check emits diffs rather than path lines" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file("a.blood", "let x=1\n")?
+        std.sys.Env.Test.push_arg("--check")
+        std.sys.Env.Test.push_arg("--diff")
+
+        assert run() == 1
+        assert std.sys.Stdio.Capture.stdout_text()?
+            == "--- a/a.blood\n+++ b/a.blood\n@@ -1 +1 @@\n-let x=1\n+let x = 1\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Fs.read_text("a.blood")? == "let x=1\n"
+    }
+}
+
+test "path mode --diff --no-ignore includes ignored files without writing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file(".bloodfmtignore", "*.input.blood\n")?
+        cli_write_file("a.input.blood", "let x=1\n")?
+        std.sys.Env.Test.push_arg("--diff")
+        std.sys.Env.Test.push_arg("--no-ignore")
+
+        assert run() == 1
+        assert std.sys.Stdio.Capture.stdout_text()?
+            == "--- a/a.input.blood\n+++ b/a.input.blood\n@@ -1 +1 @@\n-let x=1\n+let x = 1\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Fs.read_text("a.input.blood")? == "let x=1\n"
+    }
+}
+
+test "path mode --diff prints no diff for a format error and exits 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        cli_write_file("bad.blood", ")\n")?
+        std.sys.Env.Test.push_arg("--diff")
+
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n"
     }
 }

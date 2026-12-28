@@ -26,7 +26,7 @@ test "parse_args version wins over unknown options" {
 
 test "parse_args stops option scanning at --" {
     match parse_args(["--", "--help"]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert !check
             assert paths.len() == 1
             assert paths[0] == "--help"
@@ -76,7 +76,7 @@ test "parse_args parses --stdin" {
 
 test "parse_args defaults to path mode with no paths" {
     match parse_args([]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert !check
             assert paths.is_empty()
         },
@@ -86,7 +86,7 @@ test "parse_args defaults to path mode with no paths" {
 
 test "parse_args parses --check with explicit paths and --" {
     match parse_args(["--check", "a.blood", "--", "-b.blood"]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert check
             assert paths.len() == 2
             assert paths[0] == "a.blood"
@@ -98,7 +98,7 @@ test "parse_args parses --check with explicit paths and --" {
 
 test "parse_args treats a lone dash as a path" {
     match parse_args(["-"]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert !check
             assert paths.len() == 1
             assert paths[0] == "-"
@@ -109,7 +109,7 @@ test "parse_args treats a lone dash as a path" {
 
 test "parse_args accepts options after paths" {
     match parse_args(["a.blood", "--check"]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert check
             assert paths.len() == 1
             assert paths[0] == "a.blood"
@@ -124,7 +124,7 @@ test "usage_error includes synopsis" {
 
 test "parse_args parses --no-ignore with explicit path" {
     match parse_args(["--no-ignore", "a.blood"]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert !check
             assert no_ignore
             assert paths.len() == 1
@@ -143,11 +143,53 @@ test "parse_args rejects --no-ignore with --stdin" {
 
 test "parse_args treats --no-ignore after -- as a path" {
     match parse_args(["--", "--no-ignore"]) {
-        .Format { check, no_ignore, paths } => {
+        .Format { check, no_ignore, paths,.. } => {
             assert !check
             assert !no_ignore
             assert paths.len() == 1
             assert paths[0] == "--no-ignore"
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args parses --diff" {
+    match parse_args(["--diff"]) {
+        .Format { check, diff, paths,.. } => {
+            assert !check
+            assert diff
+            assert paths.is_empty()
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args accepts --diff with --check and --no-ignore" {
+    match parse_args(["--diff", "--check", "--no-ignore", "a.blood"]) {
+        .Format { check, diff, no_ignore, paths,.. } => {
+            assert check
+            assert diff
+            assert no_ignore
+            assert paths.len() == 1
+            assert paths[0] == "a.blood"
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args rejects --diff with --stdin" {
+    match parse_args(["--stdin", "--diff"]) {
+        .Usage { message } => assert message == "--diff cannot be combined with --stdin",
+        _ => assert false,
+    }
+}
+
+test "parse_args treats --diff after -- as a path" {
+    match parse_args(["--", "--diff"]) {
+        .Format { diff, paths,.. } => {
+            assert !diff
+            assert paths.len() == 1
+            assert paths[0] == "--diff"
         },
         _ => assert false,
     }
