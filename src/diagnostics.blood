@@ -14,7 +14,9 @@ pub fn usage_error(message: str) -> str {
     "blood-fmt: $message\n${synopsis()}"
 }
 
-/// Format a source-located diagnostic (`blood-fmt: <path>:<line>:<column>: <message>`).
+/// Format a source-located diagnostic's primary line
+/// (`blood-fmt: <path>:<line>:<column>: <message>`). `format_format_error`
+/// appends the source snippet and caret lines.
 pub fn format_located(path: view str, line: u64, column: u64, message: view str) -> str {
     "blood-fmt: ${path}:${line}:${column}: ${message}"
 }
@@ -39,16 +41,182 @@ pub fn format_io_diagnostic(path: view str, kind: std.sys.IoKind) -> str {
     format_diagnostic(path, "$kind")
 }
 
-/// Render a `FormatError` for `path`: located for source errors, internal
-/// error shape for post-format verification failures.
+/// Display width of one tab stop in diagnostic snippets.
+priv const SNIPPET_TAB_WIDTH: u64 = 4u64
+
+/// Maximum display columns of a rendered snippet line, including truncation
+/// markers.
+priv const SNIPPET_MAX_COLUMNS: u64 = 100u64
+
+/// Display columns reserved for a leading or trailing `...` truncation marker.
+priv const SNIPPET_MARKER_WIDTH: u64 = 3u64
+
+/// Render a `FormatError` for `path`: located source errors include a bounded
+/// source snippet and caret; post-format verification failures keep the
+/// location-less internal error shape.
 pub fn format_format_error(path: view str, src: str, err: FormatError) -> str {
     match err {
         FormatError.Source { at, message } => {
             let pos = source_position(src, at)
-            format_located(path, pos.line, pos.column, message)
+            let primary = format_located(path, pos.line, pos.column, message)
+            "${primary}\n${source_snippet(src, at, pos)}"
         },
         FormatError.Internal { detail } => format_internal(path, detail),
     }
+}
+
+/// Render the offending source line and a caret under `at`'s display column.
+///
+/// Tabs expand to the next four-column tab stop relative to the start of the
+/// source line. Every other Unicode scalar counts as one display column, so
+/// wide East Asian scalars are approximated as width 1. Lines wider than
+/// `SNIPPET_MAX_COLUMNS` are windowed around the caret with `...` markers at
+/// truncated ends; windows never split a UTF-8 scalar. An offset at or past
+/// the end of a line places the caret after its last scalar.
+priv fn source_snippet(src: str, at: u64, pos: SourcePosition) -> str {
+    let (line_lo, line_hi) = line_bounds(src, pos.line)
+    let bytes: [u8] = src
+    let starts: Vec<u64> = []
+    let widths: Vec<u64> = []
+    let column = 0u64
+    let i = line_lo
+    while i < line_hi {
+        starts.push(i)
+        let width = if bytes[i] == '\t' {
+            SNIPPET_TAB_WIDTH - (column % SNIPPET_TAB_WIDTH)
+        } else {
+            1u64
+        }
+        widths.push(width)
+        column = column + width
+        i = i + 1u64
+        while i < line_hi && (bytes[i] & 0xC0u8) == 0x80u8 {
+            i = i + 1u64
+        }
+    }
+    let count = starts.len()
+    let clamped = if at < line_lo { line_lo } else if at > line_hi { line_hi } else { at }
+    let caret_index = 0u64
+    while caret_index < count && starts[caret_index] < clamped {
+        caret_index = caret_index + 1u64
+    }
+
+    let win_lo = 0u64
+    let win_hi = count
+    if column > SNIPPET_MAX_COLUMNS {
+        let budget = SNIPPET_MAX_COLUMNS - SNIPPET_MARKER_WIDTH * 2u64
+        let half = budget / 2u64
+        let lo = caret_index
+        let before = 0u64
+        while lo > 0 && before + widths[lo - 1u64] <= half {
+            lo = lo - 1u64
+            before = before + widths[lo]
+        }
+        let hi = lo
+        let used = 0u64
+        while hi < count && used + widths[hi] <= budget {
+            used = used + widths[hi]
+            hi = hi + 1u64
+        }
+        while lo > 0 && used + widths[lo - 1u64] <= budget {
+            lo = lo - 1u64
+            used = used + widths[lo]
+        }
+        win_lo = lo
+        win_hi = hi
+    }
+
+    let lead = win_lo > 0
+    let trail = win_hi < count
+    let out = std.bytes.Bytes.with_capacity(SNIPPET_MAX_COLUMNS + 32u64)
+    out.push_str("${pos.line} |")
+    if lead || win_hi > win_lo {
+        out.push_str(" ")
+    }
+    if lead {
+        out.push_str("...")
+    }
+    let k = win_lo
+    while k < win_hi {
+        if bytes[starts[k]] == '\t' {
+            let t = 0u64
+            while t < widths[k] {
+                out.push_str(" ")
+                t = t + 1u64
+            }
+        } else {
+            let end = if k + 1u64 < count { starts[k + 1u64] } else { line_hi }
+            out.push_str(src[starts[k]..end])
+        }
+        k = k + 1u64
+    }
+    if trail {
+        out.push_str("...")
+    }
+    out.push_str("\n")
+
+    let caret_offset = 0u64
+    if lead {
+        caret_offset = caret_offset + SNIPPET_MARKER_WIDTH
+    }
+    let j = win_lo
+    while j < win_hi && j < caret_index {
+        caret_offset = caret_offset + widths[j]
+        j = j + 1u64
+    }
+    let indent = line_number_digits(pos.line) + 3u64 + caret_offset
+    let s = 0u64
+    while s < indent {
+        out.push_str(" ")
+        s = s + 1u64
+    }
+    out.push_str("^")
+    let text = try {
+        out.into_str()?
+    } catch {
+        std.Malformed {.. } => return "",
+    }
+    text
+}
+
+/// Byte span `[lo, hi)` of the 1-based source line's content, excluding its
+/// `\r\n`, `\n`, or lone `\r` terminator. A line index one past a trailing
+/// break maps to the empty span at the end of `src`.
+priv fn line_bounds(src: str, target_line: u64) -> (u64, u64) {
+    let bytes: [u8] = src
+    let n = bytes.len
+    let line = 1u64
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        let b = bytes[i]
+        if b == '\r' || b == '\n' {
+            let end = i
+            if b == '\r' && i + 1u64 < n && bytes[i + 1u64] == '\n' {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            if line == target_line {
+                return (start, end)
+            }
+            line = line + 1u64
+            start = i
+        } else {
+            i = i + 1u64
+        }
+    }
+    (start, n)
+}
+
+priv fn line_number_digits(line: u64) -> u64 {
+    let n = line
+    let digits = 1u64
+    while n >= 10u64 {
+        n = n / 10u64
+        digits = digits + 1u64
+    }
+    digits
 }
 
 /// Compute the 1-based line and Unicode-scalar column for byte `offset` in

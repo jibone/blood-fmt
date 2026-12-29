@@ -47,7 +47,7 @@ test "diagnostic formatters match the documented shapes" {
 test "format_format_error renders located source errors and internal errors" {
     let source = FormatError.Source { at: 4u64, message: "unexpected token" }
     assert format_format_error("a.blood", "ab\ncd", source)
-        == "blood-fmt: a.blood:2:2: unexpected token"
+        == "blood-fmt: a.blood:2:2: unexpected token\n2 | cd\n     ^"
 
     let internal = FormatError.Internal { detail: "token 2 changed text after formatting" }
     assert format_format_error("a.blood", "", internal)
@@ -57,5 +57,140 @@ test "format_format_error renders located source errors and internal errors" {
         .Err(e) => format_format_error("bad.blood", ")\n", e),
         .Ok(_) => "",
     }
-    assert from_pipeline == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`"
+    assert from_pipeline
+        == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^"
+}
+
+test "format_format_error includes a multiline lexer snippet and caret" {
+    let src = "let ok = 1\nlet s = \"unterminated\nlet z = 2\n"
+    let from_pipeline = match format_source(src) {
+        .Err(e) => format_format_error("bad.blood", src, e),
+        .Ok(_) => "",
+    }
+    assert from_pipeline
+        == "blood-fmt: bad.blood:2:9: unterminated string\n2 | let s = \"unterminated\n            ^"
+}
+
+test "delimiter mismatch reports the opener line and column instead of a byte offset" {
+    let src = "(\n{\n]\n"
+    let from_pipeline = match format_source(src) {
+        .Err(e) => format_format_error("bad.blood", src, e),
+        .Ok(_) => "",
+    }
+    assert from_pipeline
+        == "blood-fmt: bad.blood:3:1: mismatched closing delimiter `]` (expected `}` for `{` opened at 2:1)\n3 | ]\n    ^"
+}
+
+test "source snippets handle CRLF, lone CR, and EOF offsets" {
+    let crlf = "let a = 1\r\nlet b = 2\r\n)\r\n"
+    let from_crlf = match format_source(crlf) {
+        .Err(e) => format_format_error("bad.blood", crlf, e),
+        .Ok(_) => "",
+    }
+    assert from_crlf
+        == "blood-fmt: bad.blood:3:1: unmatched closing delimiter `)`\n3 | )\n    ^"
+
+    let cr = "a = 1\r)\r"
+    let from_cr = match format_source(cr) {
+        .Err(e) => format_format_error("bad.blood", cr, e),
+        .Ok(_) => "",
+    }
+    assert from_cr
+        == "blood-fmt: bad.blood:2:1: unmatched closing delimiter `)`\n2 | )\n    ^"
+
+    let eof_after_break = FormatError.Source { at: 9u64, message: "unexpected end" }
+    assert format_format_error("a.blood", "fn f() {\n", eof_after_break)
+        == "blood-fmt: a.blood:2:1: unexpected end\n2 |\n    ^"
+
+    let eof_inline = FormatError.Source { at: 3u64, message: "unexpected end" }
+    assert format_format_error("a.blood", "abc", eof_inline)
+        == "blood-fmt: a.blood:1:4: unexpected end\n1 | abc\n       ^"
+}
+
+test "source snippets expand tabs to four-column stops" {
+    let leading = "\t)\n"
+    let from_leading = match format_source(leading) {
+        .Err(e) => format_format_error("bad.blood", leading, e),
+        .Ok(_) => "",
+    }
+    assert from_leading
+        == "blood-fmt: bad.blood:1:2: unmatched closing delimiter `)`\n1 |     )\n        ^"
+
+    let inner = "a\t)\n"
+    let from_inner = match format_source(inner) {
+        .Err(e) => format_format_error("bad.blood", inner, e),
+        .Ok(_) => "",
+    }
+    assert from_inner
+        == "blood-fmt: bad.blood:1:3: unmatched closing delimiter `)`\n1 | a   )\n        ^"
+}
+
+test "source snippets count multi-byte scalars as one column" {
+    let cjk = std.text.from_scalar(0x6F22u32)
+    let src = "let s = \"${cjk}\" )\n"
+    let from_pipeline = match format_source(src) {
+        .Err(e) => format_format_error("bad.blood", src, e),
+        .Ok(_) => "",
+    }
+    assert from_pipeline
+        == "blood-fmt: bad.blood:1:13: unmatched closing delimiter `)`\n1 | let s = \"${cjk}\" )\n                ^"
+}
+
+test "source snippets window very long lines with markers and a bounded caret" {
+    let letters = std.bytes.Bytes.new()
+    let k = 0u64
+    while k < 120u64 {
+        letters.push_str("a")
+        k = k + 1u64
+    }
+    letters.push_str(")")
+    let src = letters.into_str()?
+    let from_pipeline = match format_source(src) {
+        .Err(e) => format_format_error("bad.blood", src, e),
+        .Ok(_) => "",
+    }
+    let lines = from_pipeline.lines()
+    assert lines.len() == 3
+    assert lines[0] == "blood-fmt: bad.blood:1:121: unmatched closing delimiter `)`"
+    assert lines[1].starts_with("1 | ...")
+    assert lines[1].ends_with(")")
+    assert lines[1].len() <= 104u64
+    assert lines[2].ends_with("^")
+    // The caret sits under the closing parenthesis, including the `... ` prefix.
+    let caret = std.bytes.Bytes.new()
+    let c = 0u64
+    while c < lines[1].len() - 1u64 {
+        caret.push_str(" ")
+        c = c + 1u64
+    }
+    caret.push_str("^")
+    assert lines[2] == caret.into_str()?
+}
+
+test "source snippets mark both truncated ends for an error in the middle" {
+    let src = std.bytes.Bytes.new()
+    let k = 0u64
+    while k < 60u64 {
+        src.push_str("a")
+        k = k + 1u64
+    }
+    src.push_str(" /*")
+    let b = 0u64
+    while b < 60u64 {
+        src.push_str("b")
+        b = b + 1u64
+    }
+    let text = src.into_str()?
+    let from_pipeline = match format_source(text) {
+        .Err(e) => format_format_error("bad.blood", text, e),
+        .Ok(_) => "",
+    }
+    let lines = from_pipeline.lines()
+    assert lines.len() == 3
+    assert lines[0].starts_with("blood-fmt: bad.blood:1:62: ")
+    assert lines[1].starts_with("1 | ...")
+    assert lines[1].ends_with("...")
+    assert lines[1].len() <= 104u64
+    let slash = lines[1].find("/")?
+    assert lines[2].find("^")? == slash
 }
