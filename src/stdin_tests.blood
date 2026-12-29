@@ -57,3 +57,90 @@ test "stdin mode reports invalid UTF-8 without stdout" {
         assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: <stdin>: invalid UTF-8\n"
     }
 }
+
+test "stdin mode formats source with --stdin-filepath" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("dir/a.blood")
+        std.sys.Stdio.Capture.feed_text("fn main ()  {}\n\n\n")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "fn main() {}\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "stdin mode uses --stdin-filepath in delimiter diagnostics" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("src/a.blood")
+        std.sys.Stdio.Capture.feed_text(")\n")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: src/a.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
+    }
+}
+
+test "stdin mode uses --stdin-filepath in lexer diagnostics with snippets" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("src/a.blood")
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Stdio.Capture.feed_text("let x = \"unterminated\n")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: src/a.blood:1:9: unterminated string\n1 | let x = \"unterminated\n            ^\n"
+    }
+}
+
+test "stdin mode uses --stdin-filepath for invalid UTF-8 source" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("src/a.blood")
+        std.sys.Stdio.Capture.feed([0xffu8])
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "blood-fmt: src/a.blood: invalid UTF-8\n"
+    }
+}
+
+test "stdin mode --stdin-filepath is display-only and never read" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("does/not/exist.blood")
+        std.sys.Stdio.Capture.feed_text("let x=1\n")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "let x = 1\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "stdin mode consumes --help as a --stdin-filepath value" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("--help")
+        std.sys.Stdio.Capture.feed_text("let x=1\n")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "let x = 1\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "stdin mode displays unusual --stdin-filepath values verbatim" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("-dir/a b-ü.blood")
+        std.sys.Stdio.Capture.feed_text(")\n")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: -dir/a b-ü.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
+    }
+}

@@ -89,3 +89,53 @@ test "run --diff --stdin is a usage error" {
 test "help text documents --diff" {
     assert help_text().contains("--diff")
 }
+
+test "help text documents --stdin-filepath" {
+    assert help_text().contains("--stdin-filepath PATH")
+}
+
+test "run --stdin-filepath without --stdin is a usage error" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg("x.blood")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: --stdin-filepath requires --stdin\n${synopsis()}\n"
+    }
+}
+
+test "run --stdin-filepath missing value is a usage error" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: --stdin-filepath requires a path\n${synopsis()}\n"
+    }
+}
+
+test "run rejects a non-UTF-8 --stdin-filepath value" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg_bytes([0x66u8, 0xFFu8])
+        assert run() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?
+            == "blood-fmt: f\\xff: invalid UTF-8\n"
+    }
+}
+
+test "run help wins after a non-UTF-8 --stdin-filepath value" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--stdin")
+        std.sys.Env.Test.push_arg("--stdin-filepath")
+        std.sys.Env.Test.push_arg_bytes([0x66u8, 0xFFu8])
+        std.sys.Env.Test.push_arg("--help")
+        assert run() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == help_text()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}

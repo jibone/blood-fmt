@@ -1,5 +1,22 @@
 namespace blood_fmt
 
+priv fn assert_stdin_filepath(args: [str], expected: str) {
+    match parse_args(args) {
+        .Stdin { filepath } => match filepath {
+            .Some(path) => assert path == expected,
+            .None => assert false,
+        },
+        _ => assert false,
+    }
+}
+
+priv fn assert_usage(args: [str], expected: str) {
+    match parse_args(args) {
+        .Usage { message } => assert message == expected,
+        _ => assert false,
+    }
+}
+
 test "parse_args parses --help" {
     assert parse_args(["--help"]) is.Help
 }
@@ -71,7 +88,88 @@ test "parse_args rejects --stdin with a path after --" {
 }
 
 test "parse_args parses --stdin" {
-    assert parse_args(["--stdin"]) is.Stdin
+    match parse_args(["--stdin"]) {
+        .Stdin { filepath } => assert filepath.is_none(),
+        _ => assert false,
+    }
+}
+
+test "parse_args parses --stdin-filepath before and after --stdin" {
+    assert_stdin_filepath(["--stdin-filepath", "src/a.blood", "--stdin"], "src/a.blood")
+    assert_stdin_filepath(["--stdin", "--stdin-filepath", "src/a.blood"], "src/a.blood")
+}
+
+test "parse_args consumes flag-like --stdin-filepath values" {
+    assert_stdin_filepath(["--stdin-filepath", "-weird.blood", "--stdin"], "-weird.blood")
+    assert_stdin_filepath(["--stdin-filepath", "--", "--stdin"], "--")
+    assert_stdin_filepath(["--stdin-filepath", "--help", "--stdin"], "--help")
+    assert_stdin_filepath(["--stdin-filepath", "-h", "--stdin"], "-h")
+    assert_stdin_filepath(["--stdin-filepath", "--version", "--stdin"], "--version")
+}
+
+test "parse_args scans help and version past --stdin-filepath values" {
+    assert parse_args(["--help", "--stdin-filepath", "--stdin"]) is.Help
+    assert parse_args(["--stdin-filepath", "a.blood", "--help"]) is.Help
+    assert parse_args(["--stdin-filepath", "--help", "--version"]) is.Version
+    assert parse_args(["--stdin-filepath", "--stdin-filepath", "--help", "--stdin"]) is.Help
+}
+
+test "parse_args keeps the last --stdin-filepath value" {
+    assert_stdin_filepath(
+        ["--stdin-filepath", "a.blood", "--stdin-filepath", "b.blood", "--stdin"],
+        "b.blood",
+    )
+}
+
+test "parse_args rejects missing or empty --stdin-filepath values" {
+    assert_usage(["--stdin-filepath"], "--stdin-filepath requires a path")
+    assert_usage(["--stdin", "--stdin-filepath"], "--stdin-filepath requires a path")
+    assert_usage(["--stdin", "--stdin-filepath", ""], "--stdin-filepath requires a path")
+}
+
+test "parse_args rejects --stdin-filepath without --stdin" {
+    assert_usage(["--stdin-filepath", "a.blood"], "--stdin-filepath requires --stdin")
+    assert_usage(
+        ["--stdin-filepath", "a.blood", "b.blood"],
+        "--stdin-filepath requires --stdin",
+    )
+}
+
+test "parse_args rejects --stdin-filepath with incompatible stdin flags and paths" {
+    assert_usage(
+        ["--stdin", "--check", "--stdin-filepath", "a.blood"],
+        "--check cannot be combined with --stdin",
+    )
+    assert_usage(
+        ["--stdin", "--diff", "--stdin-filepath", "a.blood"],
+        "--diff cannot be combined with --stdin",
+    )
+    assert_usage(
+        ["--stdin", "--no-ignore", "--stdin-filepath", "a.blood"],
+        "--no-ignore cannot be combined with --stdin",
+    )
+    assert_usage(
+        ["--stdin", "--stdin-filepath", "a.blood", "b.blood"],
+        "--stdin does not accept path arguments",
+    )
+}
+
+test "parse_args treats --stdin-filepath after -- as a path" {
+    match parse_args(["--", "--stdin-filepath", "a.blood"]) {
+        .Format { paths,.. } => {
+            assert paths.len() == 2
+            assert paths[0] == "--stdin-filepath"
+            assert paths[1] == "a.blood"
+        },
+        _ => assert false,
+    }
+}
+
+test "parse_args reports unknown --stdin-filepath=... option" {
+    assert_usage(
+        ["--stdin-filepath=a.blood", "--stdin"],
+        "unknown option '--stdin-filepath=a.blood'",
+    )
 }
 
 test "parse_args defaults to path mode with no paths" {

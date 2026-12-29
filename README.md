@@ -129,15 +129,20 @@ blood-fmt --stdin
 
 ### Options
 
-| Option            | Meaning                                                                                 |
-| ----------------- | --------------------------------------------------------------------------------------- |
-| `--stdin`         | Read source from stdin and write formatted source to stdout. No path arguments allowed. |
-| `--check`         | Path mode only. Do not write files; print files that would change.                      |
-| `--diff`          | Path mode only. Do not write files; print unified diffs of changes. Implies `--check` semantics. |
-| `--no-ignore`     | Path mode only. Do not read `.bloodfmtignore` files during directory walks.             |
-| `-h`, `--help`    | Print usage to stdout and exit 0.                                                       |
-| `-V`, `--version` | Print the version to stdout and exit 0.                                                 |
-| `--`              | End of options; remaining arguments are paths.                                          |
+| Option                    | Meaning                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| `--stdin`                 | Read source from stdin and write formatted source to stdout. No path arguments allowed. |
+| `--stdin-filepath PATH`   | Stdin mode only. Use `PATH` as the display name in diagnostics instead of `<stdin>`. `PATH` is not accessed or validated as a filesystem path. |
+| `--check`                 | Path mode only. Do not write files; print files that would change.                      |
+| `--diff`                  | Path mode only. Do not write files; print unified diffs of changes. Implies `--check` semantics. |
+| `--no-ignore`             | Path mode only. Do not read `.bloodfmtignore` files during directory walks.             |
+| `-h`, `--help`            | Print usage to stdout and exit 0.                                                       |
+| `-V`, `--version`         | Print the version to stdout and exit 0.                                                 |
+| `--`                      | End of options; remaining arguments are paths.                                          |
+
+`--stdin-filepath PATH` is accepted only with `--stdin`. Its value is consumed
+even when it starts with `-` (or is `--`); if repeated, the last value wins. A
+missing or empty value and use without `--stdin` are usage errors.
 
 `--diff` prints deterministic unified diffs (no timestamps, three context lines)
 for files that would change, in walk order, and leaves files untouched. It exits
@@ -191,7 +196,8 @@ Use `--no-ignore` to disable `.bloodfmtignore` loading during directory walks.
 Diagnostics are written to stderr as
 `blood-fmt: <path>:<line>:<column>: <message>` for source errors and
 `blood-fmt: <path>: <message>` for location-less errors (I/O, invalid UTF-8,
-internal verification). Stdin mode uses `<stdin>` as the display name.
+internal verification). Stdin mode uses `<stdin>` as the display name, or the
+verbatim `--stdin-filepath PATH` value when given.
 
 Source-located errors follow the primary line with a compact source snippet and
 a caret pointing at the reported column:
@@ -218,6 +224,7 @@ blood-fmt                     # format the current directory tree
 blood-fmt --check src         # CI/pre-commit: list files that would change
 blood-fmt --diff src          # show unified diffs without writing
 blood-fmt --stdin < file.blood
+blood-fmt --stdin --stdin-filepath src/a.blood < file.blood  # diagnostics show src/a.blood
 ```
 
 ## Neovim format-on-save
@@ -234,14 +241,15 @@ vim.filetype.add({
 ```
 
 Then configure [conform.nvim](https://github.com/stevearc/conform.nvim) to run
-`blood-fmt --stdin` on save:
+`blood-fmt --stdin --stdin-filepath` on save (`$FILENAME` is a documented
+conform.nvim argument placeholder):
 
 ```lua
 local conform = require("conform")
 
 conform.formatters.blood_fmt = {
   command = "blood-fmt",
-  args = { "--stdin" },
+  args = { "--stdin", "--stdin-filepath", "$FILENAME" },
   stdin = true,
 }
 
@@ -261,16 +269,18 @@ example `vim.fn.expand("~/.local/bin/blood-fmt")`).
 
 Expected behavior:
 
-- `blood-fmt --stdin` receives the current buffer contents.
+- `blood-fmt --stdin --stdin-filepath $FILENAME` receives the current buffer
+  contents.
 - stdout replaces the buffer only on success.
-- Non-zero exit leaves the buffer unchanged and displays the error.
+- Non-zero exit leaves the buffer unchanged and displays the error with the
+  buffer's real file path.
 - Formatting should stay within the default 500 ms timeout for normal files.
 - `:ConformInfo` shows whether `blood_fmt` is available for the `blood` filetype.
 
 Manual verification without conform:
 
 ```vim
-:%!blood-fmt --stdin
+:%!blood-fmt --stdin --stdin-filepath %:p
 ```
 
 ## Development
