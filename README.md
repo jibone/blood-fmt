@@ -193,6 +193,22 @@ Diagnostics are written to stderr as
 `blood-fmt: <path>: <message>` for location-less errors (I/O, invalid UTF-8,
 internal verification). Stdin mode uses `<stdin>` as the display name.
 
+Source-located errors follow the primary line with a compact source snippet and
+a caret pointing at the reported column:
+
+```text
+blood-fmt: src/a.blood:1:9: unterminated string
+1 | let s = "unterminated
+            ^
+```
+
+Snippet tabs expand to four-column tab stops and every other Unicode scalar
+counts as one display column (wide characters are approximated as width 1).
+Lines wider than 100 display columns are windowed around the error with `...`
+markers at truncated ends without splitting UTF-8 scalars; offsets at
+end-of-line or EOF place the caret after the last scalar. Delimiter mismatch
+messages report the opening delimiter as `line:column`.
+
 ### Examples
 
 ```sh

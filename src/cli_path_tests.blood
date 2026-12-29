@@ -68,7 +68,7 @@ test "path mode --check returns 0 when clean, 1 when changed, and 2 on errors" {
         assert run() == 2
         assert std.sys.Stdio.Capture.stdout_text()? == "a.blood\n"
         assert std.sys.Stdio.Capture.stderr_text()?
-            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n"
+            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
         assert std.sys.Fs.read_text("a.blood")? == "fn main ()  {}\n"
     }
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
@@ -107,7 +107,7 @@ test "path mode continues after per-file failures and leaves failed files untouc
         assert std.sys.Fs.read_text("c.blood")? == "let x = 1\n"
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()?
-            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n"
+            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
     }
 }
 
@@ -338,7 +338,7 @@ test "path mode --diff with a source error prints the diff, reports the error, a
         assert std.sys.Stdio.Capture.stdout_text()?
             == "--- a/a.blood\n+++ b/a.blood\n@@ -1 +1 @@\n-fn main ()  {}\n+fn main() {}\n"
         assert std.sys.Stdio.Capture.stderr_text()?
-            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n"
+            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
         assert std.sys.Fs.read_text("a.blood")? == "fn main ()  {}\n"
         assert std.sys.Fs.read_text("bad.blood")? == ")\n"
     }
@@ -381,6 +381,6 @@ test "path mode --diff prints no diff for a format error and exits 2" {
         assert run() == 2
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()?
-            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n"
+            == "blood-fmt: bad.blood:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
     }
 }

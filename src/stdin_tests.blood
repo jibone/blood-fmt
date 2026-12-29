@@ -33,7 +33,7 @@ test "stdin mode reports a located source error and writes nothing to stdout" {
         assert run() == 2
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()?
-            == "blood-fmt: <stdin>:1:1: unmatched closing delimiter `)`\n"
+            == "blood-fmt: <stdin>:1:1: unmatched closing delimiter `)`\n1 | )\n    ^\n"
     }
 }
 
@@ -44,7 +44,7 @@ test "stdin mode reports a located lexer error with <stdin> display name" {
         assert run() == 2
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()?
-            == "blood-fmt: <stdin>:1:9: unterminated string\n"
+            == "blood-fmt: <stdin>:1:9: unterminated string\n1 | let x = \"unterminated\n            ^\n"
     }
 }
 

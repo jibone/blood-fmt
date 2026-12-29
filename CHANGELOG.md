@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `--diff` path-mode flag printing deterministic unified diffs without writing
   files, with standard exit codes, deterministic walk-order output, and a usage
   error when combined with `--stdin`.
+- Source-context diagnostics: lexer and delimiter errors append a source
+  snippet and caret line under the primary `path:line:column: message` line.
+  Tabs expand to four-column tab stops, non-tab scalars count as one display
+  column, and long lines are windowed with `...` markers without splitting
+  UTF-8 scalars.
+
+### Changed
+
+- Delimiter mismatch messages report the opening delimiter as `line:column`
+  instead of a raw byte offset.
 
 ## [0.2.0] - 2026-12-27
 
