@@ -5,7 +5,7 @@ All notable changes to `blood-fmt` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-30
 
 ### Added
 
@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `--help` now includes an exit-code summary.
 - Delimiter mismatch messages report the opening delimiter as `line:column`
   instead of a raw byte offset.
 
@@ -84,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Neovim/conform.nvim format-on-save documentation.
 - Unit, CLI, stdin, golden-fixture, and external corpus-gate tests.
 
-[Unreleased]: https://github.com/jibone/blood-fmt/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jibone/blood-fmt/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jibone/blood-fmt/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jibone/blood-fmt/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jibone/blood-fmt/releases/tag/v0.1.0

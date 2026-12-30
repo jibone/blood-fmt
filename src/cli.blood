@@ -109,7 +109,7 @@ priv fn is_option_like(arg: str) -> bool {
 
 /// Version line printed by `--version` (kept in sync with `package.blood`).
 pub fn version_line() -> str {
-    "blood-fmt 0.2.0"
+    "blood-fmt 0.3.0"
 }
 
 /// Two-line synopsis printed in help and appended to usage errors.
@@ -119,5 +119,5 @@ pub fn synopsis() -> str {
 
 /// Full text printed by `--help`.
 pub fn help_text() -> str {
-    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin                 Read source from stdin and write formatted source to stdout\n  --stdin-filepath PATH   Use PATH as the display name in stdin diagnostics\n  --check                 Do not write files; print files that would change\n  --diff                  Do not write files; print unified diffs of changes\n  --no-ignore             Do not read .bloodfmtignore files during directory walks\n  -h, --help              Print this help and exit\n  -V, --version           Print version and exit\n  --                      End of options; remaining arguments are paths\n"
+    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin                 Read source from stdin and write formatted source to stdout\n  --stdin-filepath PATH   Use PATH as the display name in stdin diagnostics\n  --check                 Do not write files; print files that would change\n  --diff                  Do not write files; print unified diffs of changes\n  --no-ignore             Do not read .bloodfmtignore files during directory walks\n  -h, --help              Print this help and exit\n  -V, --version           Print version and exit\n  --                      End of options; remaining arguments are paths\n\nExit codes:\n  0  Success, no changes reported, or help/version\n  1  Changes reported by --check or --diff, with no errors\n  2  Usage, I/O, invalid UTF-8, lexer/layout, or other file error\n"
 }
