@@ -13,7 +13,7 @@ test "run --version prints version line and exits 0" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
         std.sys.Env.Test.push_arg("--version")
         assert run() == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.2.0\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.3.0\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
@@ -49,7 +49,7 @@ test "run help wins over version and version wins over unknown options" {
         std.sys.Env.Test.push_arg("--version")
         std.sys.Env.Test.push_arg("--bogus")
         assert run() == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.2.0\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "blood-fmt 0.3.0\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
@@ -92,6 +92,14 @@ test "help text documents --diff" {
 
 test "help text documents --stdin-filepath" {
     assert help_text().contains("--stdin-filepath PATH")
+}
+
+test "help text documents exit codes" {
+    let text = help_text()
+    assert text.contains("Exit codes:\n")
+    assert text.contains("  0  Success, no changes reported, or help/version\n")
+    assert text.contains("  1  Changes reported by --check or --diff, with no errors\n")
+    assert text.contains("  2  Usage, I/O, invalid UTF-8, lexer/layout, or other file error\n")
 }
 
 test "run --stdin-filepath without --stdin is a usage error" {

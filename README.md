@@ -25,7 +25,7 @@ If there is now an official Blood formatter from the official Blood repository,
 
 ## Installation
 
-`blood-fmt` v0.2.0 is released for the platforms supported by the Blood
+`blood-fmt` v0.3.0 is released for the platforms supported by the Blood
 toolchain:
 
 | Platform                      | Release asset            |
@@ -187,11 +187,11 @@ Use `--no-ignore` to disable `.bloodfmtignore` loading during directory walks.
 
 ### Exit codes
 
-| Code | Meaning                                                                        |
-| ---- | ------------------------------------------------------------------------------ |
-| `0`  | Success, no `--check` changes, or help/version.                                |
-| `1`  | `--check` found at least one file that would change, with no errors.           |
-| `2`  | Usage error, I/O error, invalid UTF-8, lexer/layout error, or any file failed. |
+| Code | Meaning                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------- |
+| `0`  | Success, no changes reported, or help/version.                                              |
+| `1`  | `--check` or `--diff` found at least one file that would change, with no errors.            |
+| `2`  | Usage error, I/O error, invalid UTF-8, lexer/layout error, or any file failed.              |
 
 Diagnostics are written to stderr as
 `blood-fmt: <path>:<line>:<column>: <message>` for source errors and
@@ -387,32 +387,32 @@ deltas for doubled ordinary and deeply nested inputs and formats large shapes
 under a private `@budget(max_heap_allocs: 128, max_buffer_copies: 4096)`
 wrapper. Native wall-clock benchmarks are reference baselines, not CI gates.
 
-Recorded baseline (2026-12-27, macOS arm64, Blood `0.0.21`, `blood-fmt`
-`0.2.0`):
+Recorded baseline (2026-12-30, macOS arm64, Blood `0.0.21`, `blood-fmt`
+`0.3.0`):
 
 | End-to-end input (`tools/bench.sh`)                    |       Size |   Median |      Min |
 | ------------------------------------------------------ | ---------: | -------: | -------: |
-| `generated-1mb.blood` (normal)                         | 1,253,376 B | 28.90 ms | 28.29 ms |
-| `generated-block-strings.blood`                        |   734,534 B |  7.52 ms |  7.17 ms |
-| `generated-crlf.blood`                                 |   331,776 B |  9.34 ms |  9.32 ms |
-| `generated-blank-lines.blood`                          |   277,780 B | 10.16 ms |  9.98 ms |
-| `generated-long-line.blood`                            |   244,930 B |  8.94 ms |  8.88 ms |
-| `generated-comments.blood`                             |   230,803 B |  4.15 ms |  4.08 ms |
-| `generated-malformed.blood` (expected source error)    |   459,022 B |  6.41 ms |  6.35 ms |
-| `generated-nested.blood` (depth 4096)                  |     8,220 B |  3.19 ms |  2.94 ms |
+| `generated-1mb.blood` (normal)                         | 1,253,376 B | 27.25 ms | 26.37 ms |
+| `generated-block-strings.blood`                        |   734,534 B |  6.83 ms |  6.70 ms |
+| `generated-crlf.blood`                                 |   331,776 B |  8.57 ms |  8.57 ms |
+| `generated-blank-lines.blood`                          |   277,780 B |  9.50 ms |  9.39 ms |
+| `generated-long-line.blood`                            |   244,930 B |  8.27 ms |  8.26 ms |
+| `generated-comments.blood`                             |   230,803 B |  3.70 ms |  3.63 ms |
+| `generated-malformed.blood` (expected source error)    |   459,022 B |  5.89 ms |  5.88 ms |
+| `generated-nested.blood` (depth 4096)                  |     8,220 B |  2.89 ms |  2.82 ms |
 
 All `src/*.blood` and fixture files ran in about 2–4 ms each (dominated by
 process startup); the slowest valid input was the 1.25 MiB generated file at
-28.90 ms median, well inside the 500 ms budget.
+27.25 ms median, well inside the 500 ms budget.
 
 In-process `blood bench` baseline (median ns/iter): `bench_format_small`
-17,863 (1,224 B), `bench_format_medium` 1,057,880 (78,336 B),
-`bench_format_large` 18,704,042 (1,253,376 B), `bench_lex_large` 2,524,604,
-`bench_verify_relex_large` 5,426,666, `bench_format_crlf` 540,607,
-`bench_format_blank_lines` 3,563,667, `bench_format_comments` 264,208,
-`bench_format_long_line` 1,008,932, `bench_format_nested_delimiters` 143,965
-(depth 1024), `bench_format_block_strings` 328,370,
-`bench_format_malformed` 780,609.
+17,124 (1,224 B), `bench_format_medium` 1,027,255 (78,336 B),
+`bench_format_large` 18,308,458 (1,253,376 B), `bench_lex_large` 2,511,208,
+`bench_verify_relex_large` 5,370,875, `bench_format_crlf` 524,865,
+`bench_format_blank_lines` 2,519,209, `bench_format_comments` 255,418,
+`bench_format_long_line` 961,005, `bench_format_nested_delimiters` 141,133
+(depth 1024), `bench_format_block_strings` 324,448,
+`bench_format_malformed` 759,813.
 
 ### Corpus gate
 
