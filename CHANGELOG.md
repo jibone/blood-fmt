@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `--stdin-filepath PATH` stdin-mode flag using `PATH` as the diagnostic display
+  name instead of `<stdin>`; the path is never read, its value may start with
+  `-`, repeats use the last value, and missing/empty values or use without
+  `--stdin` are usage errors.
 - `--diff` path-mode flag printing deterministic unified diffs without writing
   files, with standard exit codes, deterministic walk-order output, and a usage
   error when combined with `--stdin`.

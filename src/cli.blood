@@ -5,7 +5,7 @@ namespace blood_fmt
 pub enum Invocation {
     Help,
     Version,
-    Stdin,
+    Stdin { filepath: Option<str> },
     Format { check: bool, diff: bool, no_ignore: bool, paths: Vec<str> },
     Usage { message: str },
 }
@@ -13,8 +13,10 @@ pub enum Invocation {
 /// Parse arguments (without argv[0]) into an `Invocation`.
 ///
 /// Help wins over every other argument before `--`; version wins over all
-/// remaining arguments except help. Unknown options and incompatible flag
-/// combinations return `.Usage` with a one-line message.
+/// remaining arguments except help. Arguments consumed as the value of
+/// `--stdin-filepath` are not treated as flags. Unknown options, missing
+/// option values, and incompatible flag combinations return `.Usage` with a
+/// one-line message.
 pub fn parse_args(args: [str]) -> Invocation {
     if has_flag(args, "--help") || has_flag(args, "-h") {
         return.Help
@@ -27,9 +29,12 @@ pub fn parse_args(args: [str]) -> Invocation {
     let check = false
     let diff = false
     let no_ignore = false
+    let filepath: Option<str> =.None
     let options_done = false
     let paths: Vec<str> = []
-    for arg in args {
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i]
         if !options_done && arg == "--" {
             options_done = true
         } else if !options_done && arg == "--stdin" {
@@ -40,13 +45,27 @@ pub fn parse_args(args: [str]) -> Invocation {
             diff = true
         } else if !options_done && arg == "--no-ignore" {
             no_ignore = true
+        } else if !options_done && arg == "--stdin-filepath" {
+            if i + 1u64 >= args.len() {
+                return.Usage { message: "--stdin-filepath requires a path" }
+            }
+            let value = args[i + 1u64]
+            if value.is_empty() {
+                return.Usage { message: "--stdin-filepath requires a path" }
+            }
+            filepath =.Some(value.clone())
+            i = i + 1u64
         } else if !options_done && is_option_like(arg) {
             return.Usage { message: "unknown option '$arg'" }
         } else {
             paths.push(arg.clone())
         }
+        i = i + 1u64
     }
 
+    if filepath.is_some() && !stdin {
+        return.Usage { message: "--stdin-filepath requires --stdin" }
+    }
     if stdin && check {
         return.Usage { message: "--check cannot be combined with --stdin" }
     }
@@ -60,18 +79,25 @@ pub fn parse_args(args: [str]) -> Invocation {
         return.Usage { message: "--stdin does not accept path arguments" }
     }
     if stdin {
-        return.Stdin
+        return.Stdin { filepath: filepath }
     }
         .Format { check: check, diff: diff, no_ignore: no_ignore, paths: paths }
 }
 
 priv fn has_flag(args: [str], flag: str) -> bool {
-    for arg in args {
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i]
         if arg == "--" {
             return false
         }
         if arg == flag {
             return true
+        }
+        if arg == "--stdin-filepath" {
+            i = i + 2u64
+        } else {
+            i = i + 1u64
         }
     }
     false
@@ -93,5 +119,5 @@ pub fn synopsis() -> str {
 
 /// Full text printed by `--help`.
 pub fn help_text() -> str {
-    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin         Read source from stdin and write formatted source to stdout\n  --check         Do not write files; print files that would change\n  --diff          Do not write files; print unified diffs of changes\n  --no-ignore     Do not read .bloodfmtignore files during directory walks\n  -h, --help      Print this help and exit\n  -V, --version   Print version and exit\n  --              End of options; remaining arguments are paths\n"
+    "Usage: blood-fmt [OPTIONS] [PATH...]\n       blood-fmt --stdin\n\nFormat Blood source files.\n\nOptions:\n  --stdin                 Read source from stdin and write formatted source to stdout\n  --stdin-filepath PATH   Use PATH as the display name in stdin diagnostics\n  --check                 Do not write files; print files that would change\n  --diff                  Do not write files; print unified diffs of changes\n  --no-ignore             Do not read .bloodfmtignore files during directory walks\n  -h, --help              Print this help and exit\n  -V, --version           Print version and exit\n  --                      End of options; remaining arguments are paths\n"
 }

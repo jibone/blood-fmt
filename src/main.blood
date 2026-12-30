@@ -44,24 +44,34 @@ pub fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             std.sys.Stdio.eprintln(usage_error(message))
             2
         },
-        .Stdin => run_stdin(),
+        .Stdin { filepath } => run_stdin(filepath),
         .Format { check, diff, no_ignore, paths } => run_path_mode(check, diff, no_ignore, paths),
     }
 }
 
-/// Whether a raw argument list contains `flag` before `--`.
+/// Whether a raw argument list contains `flag` before `--`, skipping the
+/// value consumed by `--stdin-filepath`.
 priv fn raw_args_have_flag(args: [std.bytes.Bytes], flag: str) -> bool {
-    for arg in args {
+    let i = 0u64
+    while i < args.len() {
         let text = try {
-            std.bytes.to_str(arg.view_of())?
+            std.bytes.to_str(args[i].view_of())?
         } catch {
-            std.Malformed {.. } => continue,
+            std.Malformed {.. } => {
+                i = i + 1u64
+                continue
+            },
         }
         if text == "--" {
             return false
         }
         if text == flag {
             return true
+        }
+        if text == "--stdin-filepath" {
+            i = i + 2u64
+        } else {
+            i = i + 1u64
         }
     }
     false
@@ -174,14 +184,19 @@ fn write_stdout(text: str) -> u8 needs { std.sys.Stdio } {
 }
 
 /// Stdin mode: read all of stdin, validate UTF-8, format it, and write only
-/// the formatted source to stdout. Failures report to stderr as `<stdin>`.
-priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
+/// the formatted source to stdout. Failures report to stderr using the
+/// `--stdin-filepath` display name when given, otherwise `<stdin>`.
+priv fn run_stdin(filepath: Option<str>) -> u8 needs { std.sys.Stdio } {
+    let display = match filepath {
+        .Some(path) => path,
+        .None => "<stdin>",
+    }
     let bytes = std.bytes.Bytes.new()
     try {
         while std.sys.Stdio.read_in(mut bytes)? > 0u64 {}
     } catch {
         std.sys.IoError { kind,.. } => {
-            std.sys.Stdio.eprintln(format_io_diagnostic("<stdin>", kind))
+            std.sys.Stdio.eprintln(format_io_diagnostic(display, kind))
             return 2
         },
     }
@@ -189,7 +204,7 @@ priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
         bytes.to_str()?
     } catch {
         std.Malformed {.. } => {
-            std.sys.Stdio.eprintln(format_invalid_utf8("<stdin>"))
+            std.sys.Stdio.eprintln(format_invalid_utf8(display))
             return 2
         },
     }
@@ -197,7 +212,7 @@ priv fn run_stdin() -> u8 needs { std.sys.Stdio } {
         format_source(src)?
     } catch {
         err => {
-            std.sys.Stdio.eprintln(format_format_error("<stdin>", src, err))
+            std.sys.Stdio.eprintln(format_format_error(display, src, err))
             return 2
         },
     }
