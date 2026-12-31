@@ -168,6 +168,49 @@ priv fn prop_canonical_violation(out: str) -> str {
         }
         i = i + 1u64
     }
+    let blank = prop_blank_policy_violation(out, tokens)
+    if blank.len() > 0u64 {
+        return blank
+    }
+    ""
+}
+
+/// Check that no blank line remains after an opening delimiter line or before
+/// a closer-only line, matching the formatter's blank-line policy.
+priv fn prop_blank_policy_violation(src: str, tokens: [Token]) -> str {
+    let content_lo = if tokens.len() > 0u64 && tokens[0].kind is.Bom { 1u64 } else { 0u64 }
+    let content_hi = if tokens.len() > content_lo
+        && tokens[tokens.len() - 1u64].kind is.Eof {
+        tokens.len() - 1u64
+    } else {
+        tokens.len()
+    }
+    if content_hi <= content_lo {
+        return ""
+    }
+    let idx = content_lo
+    let prev_ends_with_opener = false
+    while idx < content_hi {
+        let j = idx + 1u64
+        while j < content_hi
+            && gap_break_count(src, tokens[j - 1u64].hi, tokens[j].lo) == 0u64 {
+            j = j + 1u64
+        }
+        let info = analyze_line(src, tokens, idx, j)
+        if idx > content_lo {
+            let breaks = gap_break_count(src, tokens[idx - 1u64].hi, tokens[idx].lo)
+            if breaks > 1u64 {
+                if prev_ends_with_opener {
+                    return "blank line after opening delimiter line"
+                }
+                if line_is_closer_only(src, tokens, idx, j) {
+                    return "blank line before closing delimiter line"
+                }
+            }
+        }
+        prev_ends_with_opener = line_ends_with_opener(src, info)
+        idx = j
+    }
     ""
 }
 
@@ -690,6 +733,23 @@ test "property invariant checker rejects canonical, preservation, and idempotenc
         "let s = \"\"\"\n\thi  \n\"\"\"\n"
     ) == ""
     assert prop_violation_ok("let x = 1 // a\tb   \n", "let x = 1 // a\tb\n") == ""
+    assert prop_violation_ok("fn f() {\nx()\n}\n", "fn f() {\n    x()\n}\n") == ""
+    assert prop_violation_ok(
+        "fn f() {\na()\n\nb()\n}\n",
+        "fn f() {\n    a()\n\n    b()\n}\n"
+    ) == ""
+    assert prop_violation_ok(
+        "fn f() {\n\nx()\n}\n",
+        "fn f() {\n\n    x()\n}\n"
+    ).contains("blank line after opening delimiter line")
+    assert prop_violation_ok(
+        "fn f() {\nx()\n\n}\n",
+        "fn f() {\n    x()\n\n}\n"
+    ).contains("blank line before closing delimiter line")
+    assert prop_violation_ok(
+        "foo(\na\n\n),\n",
+        "foo(\n    a\n\n),\n"
+    ).contains("blank line before closing delimiter line")
     assert prop_error_is_clean("fn main() {}\n").contains("expected a Source error")
     assert prop_error_is_clean("(") == ""
 }
