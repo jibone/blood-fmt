@@ -5,6 +5,15 @@ All notable changes to `blood-fmt` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Blank lines directly after a line ending in an opening delimiter (`{`, `(`,
+  `[`) and directly before a closer-only line (`}`, `)`, `]`, optionally
+  followed by `,` or `;`) are now removed. Top-level separation and blank
+  lines inside literals remain unchanged; comment text is never modified.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

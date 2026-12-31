@@ -82,6 +82,82 @@ test "formatter strips leading, trailing, and excess blank lines" {
     assert_fmt("a\n\n\n", "a\n")?
 }
 
+test "formatter removes blank lines after opening delimiter lines" {
+    assert_fmt("fn f() {\n\nx()\n}\n", "fn f() {\n    x()\n}\n")?
+    assert_fmt(
+        "fn f() {\nif x {\n\ny()\n}\n}\n",
+        "fn f() {\n    if x {\n        y()\n    }\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\nif x {\n    a()\n} else {\n\nb()\n}\n}\n",
+        "fn f() {\n    if x {\n        a()\n    } else {\n        b()\n    }\n}\n"
+    )?
+    assert_fmt("fn f() { // note\n\n    x()\n}\n", "fn f() { // note\n    x()\n}\n")?
+    assert_fmt("foo(\n\n    a,\n)\n", "foo(\n    a,\n)\n")?
+    assert_fmt("let xs = [\n\n    1,\n    2,\n]\n", "let xs = [\n    1,\n    2,\n]\n")?
+    assert_fmt("fn f() {\n\n    // note\n    x()\n}\n", "fn f() {\n    // note\n    x()\n}\n")?
+    assert_fmt("fn f() {\n\n}\n", "fn f() {\n}\n")?
+}
+
+test "formatter removes blank lines before closer-only lines" {
+    assert_fmt("fn f() {\n    x()\n\n}\n", "fn f() {\n    x()\n}\n")?
+    assert_fmt(
+        "fn f() {\n    foo(\n        a\n\n    )\n}\n",
+        "fn f() {\n    foo(\n        a\n    )\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\n    outer(\n        inner(\n            a\n\n        ),\n    )\n}\n",
+        "fn f() {\n    outer(\n        inner(\n            a\n        ),\n    )\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\n    foo(\n        bar(\n            a\n\n        ));\n}\n",
+        "fn f() {\n    foo(\n        bar(\n            a\n    ));\n}\n"
+    )?
+    assert_fmt("fn f() {\n    x()\n\n} // end\n", "fn f() {\n    x()\n} // end\n")?
+    assert_fmt(
+        "fn f() {\n    foo(\n        (\n            a\n\n    ))\n}\n",
+        "fn f() {\n    foo(\n        (\n            a\n    ))\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\n    // note\n\n}\n",
+        "fn f() {\n    // note\n}\n"
+    )?
+}
+
+test "formatter preserves blank lines outside delimiter boundaries and inside tokens" {
+    assert_fmt("fn a() {}\n\nfn b() {}\n", "fn a() {}\n\nfn b() {}\n")?
+    assert_fmt(
+        "fn f() {\n    foo(\n        a\n\n    ) + 1\n}\n",
+        "fn f() {\n    foo(\n        a\n\n    ) + 1\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\n    x()\n\n}.foo()\n",
+        "fn f() {\n    x()\n\n}.foo()\n"
+    )?
+    assert_fmt(
+        "fn f() {\n    if x {\n        a()\n\n    } else {\n        b()\n    }\n}\n",
+        "fn f() {\n    if x {\n        a()\n\n    } else {\n        b()\n    }\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\n    x()\n\n    // note\n    y()\n}\n",
+        "fn f() {\n    x()\n\n    // note\n    y()\n}\n"
+    )?
+    assert_fmt("// {\n\nfn main() {}\n", "// {\n\nfn main() {}\n")?
+    assert_fmt(
+        "fn f() {\n    x() // {\n\n    y()\n}\n",
+        "fn f() {\n    x() // {\n\n    y()\n}\n"
+    )?
+    assert_fmt("let s = \"{\"\n\nlet t = 1\n", "let s = \"{\"\n\nlet t = 1\n")?
+    assert_fmt(
+        "fn f() {\nlet s = \"\"\"\n\n{\n\n}\n\"\"\"\n\nx()\n\n}\n",
+        "fn f() {\n    let s = \"\"\"\n\n{\n\n}\n\"\"\"\n\n    x()\n}\n"
+    )?
+    assert_fmt(
+        "fn f() {\r\n\r\n    x()\r\n\r\n}\r\n",
+        "fn f() {\r\n    x()\r\n}\r\n"
+    )?
+}
+
 test "formatter preserves comments and trims trailing comment whitespace" {
     assert_fmt("// hello", "// hello\n")?
     assert_fmt("// hello   \t", "// hello\n")?

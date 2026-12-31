@@ -48,6 +48,7 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
     let newline = line_ending(src, tokens)
     let stack: Vec<OpenDelimiter> = Vec.new()
     let prev_code_continues = false
+    let prev_ends_with_opener = false
     let first_emitted = false
     let prev_hi: u64 = 0
     let idx: u64 = 0
@@ -65,7 +66,9 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
             if breaks > 1 {
                 prev_code_continues = false
             }
-            let emitted = if breaks > 1 { 2u64 } else { 1u64 }
+            let blank = breaks > 1u64
+            let suppress_blank = blank && (prev_ends_with_opener || line_is_closer_only(src, content, idx, j))
+            let emitted = if blank && !suppress_blank { 2u64 } else { 1u64 }
             let b = 0u64
             while b < emitted {
                 out.push_str(newline)
@@ -104,6 +107,7 @@ priv fn render(src: str, tokens: [Token]) -> Result<str, FormatError> {
         if info.has_code {
             prev_code_continues = is_line_end_continuation(src, info.last_code)
         }
+        prev_ends_with_opener = line_ends_with_opener(src, info)
         first_emitted = true
         prev_hi = content[j - 1].hi
         idx = j
@@ -176,6 +180,49 @@ priv fn analyze_line(src: str, toks: [Token], lo: u64, hi: u64) -> LineInfo {
         leading_closers: leading_closers,
         has_top_level_arrow: has_top_level_arrow,
     }
+}
+
+/// Whether a physical line's last code token is an opening delimiter.
+priv fn line_ends_with_opener(src: str, info: LineInfo) -> bool {
+    info.has_code && is_opener(src, info.last_code)
+}
+
+/// Whether a physical line has only closing delimiters as code, optionally
+/// followed by one trailing `,` or `;` (e.g. `}`, `))`, `),`, `});`).
+priv fn line_is_closer_only(src: str, toks: [Token], lo: u64, hi: u64) -> bool {
+    let seen_code = false
+    let code_count = 0u64
+    let closer_count = 0u64
+    let last_code = Token { kind:.Eof, lo: 0, hi: 0 }
+    let i = lo
+    while i < hi {
+        let tok = toks[i]
+        if !(tok.kind is.Comment || tok.kind is.Shebang || tok.kind is.Bom || tok.kind is.Eof) {
+            if !seen_code {
+                if !is_closer(src, tok) {
+                    return false
+                }
+                seen_code = true
+            }
+            if is_closer(src, tok) {
+                closer_count = closer_count + 1u64
+            }
+            code_count = code_count + 1u64
+            last_code = tok
+        }
+        i = i + 1u64
+    }
+    if !seen_code {
+        return false
+    }
+    if closer_count == code_count {
+        return true
+    }
+    if closer_count + 1u64 == code_count && last_code.kind is.Punct {
+        let text = token_text(src, last_code)
+        return text == "," || text == ";"
+    }
+    false
 }
 
 priv fn push_spaces(mut out: std.bytes.Bytes, count: u64) {

@@ -90,7 +90,9 @@ It normalizes:
 
 - indentation (four spaces per level) and continuation lines,
 - horizontal spacing around punctuation, delimiters, operators, and keywords,
-- leading, trailing, and excess blank lines,
+- leading, trailing, and excess blank lines, including blank lines directly
+  after a line ending in an opening delimiter (`{`, `(`, `[`) or directly
+  before a closer-only line (`}`, `)`, `]`, optionally followed by `,` or `;`),
 - line endings (`\r\n`, `\n`, and lone `\r` are normalized consistently),
 - trailing spaces and tabs,
 - comments and shebangs (preserving text while trimming trailing whitespace).
@@ -100,7 +102,8 @@ It preserves:
 - the significant token sequence,
 - all comments, in order,
 - multiline literal and interpolation contents byte-for-byte,
-- existing line-break placement (it does not join, split, or reflow lines),
+- existing code-line break placement and blank lines between top-level items
+  (it does not join, split, or reflow lines),
 - leading UTF-8 BOMs and shebang lines.
 
 It does **not** parse or type-check Blood semantically, reorder items or match
